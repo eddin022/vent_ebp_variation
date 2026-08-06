@@ -1,0 +1,33 @@
+{
+  "paths": {
+    "clif": "/path/to/your/clif/parquet/tables",
+    "raw": "/path/to/intermediate_outputs",
+    "hourly_parquet_dir": "/path/to/directory/containing/clif_hourly_resp_support.parquet"
+  },
+  "R_timezone": "America/Chicago",
+  "rscript_path": "RSCRIPT_PATH",
+  "hospital_id_map": {
+    "YOUR_REFERENCE_HOSPITAL_NAME": "Hospital Ref",
+    "YOUR_HOSPITAL_B_NAME": "Hospital 1",
+    "YOUR_HOSPITAL_C_NAME": "Hospital 2",
+    "YOUR_HOSPITAL_D_NAME": "Hospital 3",
+    "YOUR_HOSPITAL_E_NAME": "Hospital 4",
+    "YOUR_HOSPITAL_F_NAME": "Hospital 5",
+    "YOUR_HOSPITAL_G_NAME": "Hospital 6",
+    "YOUR_HOSPITAL_H_NAME": "Hospital 7",
+    "YOUR_HOSPITAL_I_NAME": "Hospital 8",
+    "EXCLUDED_HOSPITAL_1": "delete",
+    "EXCLUDED_HOSPITAL_2": "delete",
+    "EXCLUDED_HOSPITAL_3": "delete"
+  },
+  "parallel": {
+    "omp_num_threads": 2,
+    "mkl_num_threads": 2,
+    "openblas_num_threads": 2,
+    "veclib_maximum_threads": 2,
+    "numexpr_num_threads": 2
+  },
+  "data": {
+    "file": "intermediate_outputs/LPV_final_data.parquet"
+  }
+}

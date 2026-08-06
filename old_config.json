@@ -1,0 +1,193 @@
+{
+  "paths": {
+    "clif": "Z:/DataStageData/CQODE DB Backbone/stable_2026_01/rclif",
+    "raw": "Z:/DataStageData/CQODE DB Backbone/stable_2026_01/raw_files",
+    "db": "Z:/DataStageData/CQODE DB Backbone/stable_2026_01/clean_db"
+  },
+  "R_timezone": "America/Chicago",
+
+  "data": {
+    "file": "LPV_final_data.parquet",
+    "required_cols": [
+      "hospitalizations_joined_id", "date", "prov_npi_shifted", "mdm_link_id",
+      "age", "sex_category", "race_category", "admit_year", "bmi", "elix_vw",
+      "pco2_min_arterial_or_venous", "hospital_id", "laps2", "vent_peep_max",
+      "vent_fio2_max", "prone_position", "ph_min_arterial_or_venous",
+      "sf_ratio", "ards_eligible", "pf_ratio_paired_min"
+    ]
+  },
+
+  "variables": {
+    "scale_vars": [
+      "age", "bmi", "elix_vw", "laps2", "pco2_min_arterial_or_venous", "sf_ratio",
+      "vent_peep_max", "vent_fio2_max", "ph_min_arterial_or_venous", "pf_ratio_paired_min"
+    ],
+    "factor_vars": [
+      "race_category", "sex_category", "admit_year", "hospital_id",
+      "prov_npi_shifted", "mdm_link_id", "prone_position",
+      "vent_peep_max_great_5", "vent_fio2_max_great_0_6",
+      "ards_eligible", "pf_ratio_paired_min_less_150"
+    ],
+    "reference_levels": {
+      "race_category": "White",
+      "sex_category": "Female",
+      "hospital_id": "Hospital Ref",
+      "admit_year": "2011"
+    },
+    "vars_for_impute": [
+      "age", "sex_category", "bmi", "elix_vw",
+      "pco2_min_arterial_or_venous", "hospital_id",
+      "ph_min_arterial_or_venous", "laps2", "ards_eligible"
+    ]
+  },
+
+  "imputation": {
+    "m": 5,
+    "method": "pmm",
+    "seed": 123
+  },
+
+  "derived_thresholds": {
+    "pf_ratio_min_less_than": 150,
+    "vent_peep_max_at_least": 5,
+    "vent_fio2_max_at_least": 0.6
+  },
+
+  "prone_model": {
+    "outcome": "prone_position",
+    "covariates": [
+      "age", "race_category", "sex_category", "admit_year",
+      "elix_vw", "hospital_id", "bmi", "sf_ratio",
+      "pco2_min_arterial_or_venous", "ph_min_arterial_or_venous", "laps2"
+    ],
+    "random_effect": "prov_npi_shifted",
+    "reference_levels": {
+      "admit_year": "2014"
+    },
+    "model_seed": 42,
+    "filter": {
+      "require_non_missing": ["pf_ratio_paired_min", "vent_fio2_max", "vent_peep_max"],
+      "ards_eligible": 1,
+      "pf_ratio_paired_min_less_150": true,
+      "vent_fio2_max_great_0_6": true,
+      "vent_peep_max_great_5": true,
+      "min_provider_days_enabled": true,
+      "min_provider_days": 10,
+      "min_admit_year_enabled": true,
+      "min_admit_year": 2014
+    },
+    "output": {
+      "model_name": "Prone Model",
+      "fe_table_title": "**Prone Model - Pooled Fixed Effects**",
+      "fe_table_file": "prone_model.html",
+      "fe_plot_file": "prone_fixed_effects.tiff",
+      "fe_plot_main_breaks": [0, 2.5, 5],
+      "fe_plot_main_limits": [0, 5],
+      "fe_plot_year_breaks": [0, 5, 10, 15, 20, 25],
+      "fe_plot_year_limits": [0, 25],
+      "proportion_plot_title": "Proportion of Prone Position by Provider",
+      "proportion_plot_fill_name": "Prone",
+      "aor_plot_title": "Variation in Provider Prone Position Adherence",
+      "aor_plot_file": "prone_aor.tiff",
+      "two_panel_file": "prone_two_panel.tiff",
+      "median_iqr_outcome_name": "Prone"
+    }
+  },
+
+  "output": {
+    "summary_file": "comprehensive_model_summary.html"
+  },
+
+  "display": {
+    "rename_terms": {
+      "(Intercept)": "(Intercept)",
+      "age": "Age",
+      "race_categoryAmerican Indian or Alaska Native": "Race: American Indian or Alaska Native",
+      "race_categoryAsian": "Race: Asian",
+      "race_categoryBlack or African American": "Race: Black or African American",
+      "race_categoryNative Hawaiian or Other Pacific Islander": "Race: Native Hawaiian or Other Pacific Islander",
+      "race_categoryOther": "Race: Other",
+      "race_categoryUnknown": "Race: Unknown",
+      "sex_categoryMale": "Sex: Male",
+      "admit_year2012": "Year: 2012",
+      "admit_year2013": "Year: 2013",
+      "admit_year2014": "Year: 2014",
+      "admit_year2015": "Year: 2015",
+      "admit_year2016": "Year: 2016",
+      "admit_year2017": "Year: 2017",
+      "admit_year2018": "Year: 2018",
+      "admit_year2019": "Year: 2019",
+      "admit_year2020": "Year: 2020",
+      "admit_year2021": "Year: 2021",
+      "admit_year2022": "Year: 2022",
+      "admit_year2023": "Year: 2023",
+      "admit_year2024": "Year: 2024",
+      "admit_year2025": "Year: 2025",
+      "elix_vw": "Score: Elixhauser",
+      "hospital_idHospital 1": "Hospital 1",
+      "hospital_idHospital 2": "Hospital 2",
+      "hospital_idHospital 3": "Hospital 3",
+      "hospital_idHospital 4": "Hospital 4",
+      "hospital_idHospital 5": "Hospital 5",
+      "hospital_idHospital 6": "Hospital 6",
+      "hospital_idHospital 7": "Hospital 7",
+      "hospital_idHospital 8": "Hospital 8",
+      "hospital_idHospital 9": "Hospital 9",
+      "bmi": "BMI",
+      "sf_ratio": "SF Ratio",
+      "pco2_min_arterial_or_venous": "PCO2 Min",
+      "ph_min_arterial_or_venous": "pH Min",
+      "laps2": "Score: LAPS2",
+      "covidTRUE": "SARS-CoV-2"
+    },
+    "custom_order": [
+      "(Intercept)",
+      "Age",
+      "BMI",
+      "Race: American Indian or Alaska Native",
+      "Race: Asian",
+      "Race: Black or African American",
+      "Race: Native Hawaiian or Other Pacific Islander",
+      "Race: Other",
+      "Race: Unknown",
+      "Sex: Male",
+      "Score: Elixhauser",
+      "Score: LAPS2",
+      "SF Ratio",
+      "PCO2 Min",
+      "pH Min",
+      "SARS-CoV-2",
+      "Hospital 1",
+      "Hospital 2",
+      "Hospital 3",
+      "Hospital 4",
+      "Hospital 5",
+      "Hospital 6",
+      "Hospital 7",
+      "Hospital 8",
+      "Hospital 9",
+      "Year: 2012",
+      "Year: 2013",
+      "Year: 2014",
+      "Year: 2015",
+      "Year: 2016",
+      "Year: 2017",
+      "Year: 2018",
+      "Year: 2019",
+      "Year: 2020",
+      "Year: 2021",
+      "Year: 2022",
+      "Year: 2023",
+      "Year: 2024",
+      "Year: 2025"
+    ]
+  },
+
+  "parallel": {
+    "omp_num_threads": 2,
+    "mkl_num_threads": 2,
+    "openblas_num_threads": 2,
+    "veclib_maximum_threads": 2,
+    "numexpr_num_threads": 2
+  }
+}

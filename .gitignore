@@ -1,0 +1,60 @@
+# Patient data — never commit
+*.parquet
+*.csv
+*.fst
+*.duckdb
+*.feather
+*.arrow
+*.pkl
+*.pickle
+*.rds
+!umn_models_to_share/*.rds
+*.rda
+*.xlsx
+*.xls
+*.log
+*.html
+
+# Site-specific config — each site maintains their own
+config.json
+
+# AI assistant context — not for partner sites
+CLAUDE.md
+
+# Output files — results stay local until formally shared
+output/
+output_no_share/
+output_to_box/
+
+# Lead-site-only pooled analysis — not shared with partner sites
+pooled_results.ipynb
+
+# Mappings
+!DXCCSR_map.csv
+!DXCCSR_naming_convention.csv
+!nucc_taxonomy_250.csv
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+
+# R
+renv/library/
+renv/local/
+renv/cellar/
+renv/python/
+renv/staging/
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
+
+# System
+.DS_Store
+Thumbs.db
+.claude/
