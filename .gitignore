@@ -25,6 +25,7 @@ CLAUDE.md
 output/
 output_no_share/
 output_to_box/
+intermediate_outputs/
 
 # Lead-site-only pooled analysis — not shared with partner sites
 pooled_results.ipynb
