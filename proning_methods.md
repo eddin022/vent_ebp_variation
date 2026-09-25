@@ -1,0 +1,171 @@
+# Proning — Provider Variation Methods Plan
+
+Adapts Barker et al., *Role of Attending Practice Variability in Prone Positioning Initiation* (CHEST Crit Care 2025) to CLIF. Same question and model family (mixed-effects logistic, random intercept on attending, MOR, risk- and reliability-adjusted rates). The unit of analysis differs (see below).
+
+Related: [proning_criteria.md](proning_criteria.md) (earlier window-based draft; see "Reconciliation" at the end).
+
+---
+
+## 1. What stays the same as Barker
+
+| Element | Barker | This project |
+|---|---|---|
+| Question | Attending-level variability in prone initiation among eligible patients | Same |
+| Eligibility physiology | PaO2/FiO2 ≤ 150, FiO2 ≥ 60%, PEEP ≥ 5 | PF < 150, FiO2 ≥ 0.6, PEEP ≥ 5 (project's existing Berlin thresholds), plus `ards_eligible` |
+| Outcome | Prone within a fixed window after eligibility | Prone episode starts within 24 h of the trigger |
+| Attribution | The attending at the moment eligibility is met; a later attending is not credited | Attending at the trigger hour |
+| Model | Mixed-effects logistic, random attending intercept | `glmer` binomial, random intercept `prov_npi_shifted`, pooled with Rubin's Rules |
+| Provider metrics | Median OR, caterpillar plot of risk/reliability-adjusted rates | MOR, ICC, provider AOR dot plot, provider proportion plot |
+| Sensitivity analyses | ARDS-documented only; alive through window; attendings with ≥ 5 opportunities | Same three, plus two new ones (section 8) |
+| Provider filter | Attendings with ≥ 2 eligible patients (primary), ≥ 5 (sensitivity); critical-care trained only | Minimum opportunities per provider in the regression step (section 4). The project's ≥ 25 vent-case filter is not used |
+| Exclusions | Trach, ECMO before criteria, home vent, outside-hospital transfer on vent | Existing wrangler exclusions; home vent, laryngectomy and OSH-transfer handling to be confirmed (section 7) |
+
+## 2. What changes: unit of analysis
+
+Barker has one row per patient. Here, **one row per prone opportunity**: an event-triggered 24-hour clock, and a patient can contribute several opportunities.
+
+1. **Trigger (time *t0*).** The first time the patient is *unproned* and meets all of:
+   - on IMV, in ICU, episode 1, from intubation onward (as in Barker; the LTVV 5 h delay is not applied, revisit later if needed)
+   - paired PF < 150 with PEEP ≥ 5 and FiO2 ≥ 0.6 at that hour. **Every trigger must independently meet these criteria**, so nothing carries over from an earlier trigger
+   - `ards_eligible`
+   - supine: a `not_prone` `position` record exists and is the latest one before the hour. **No position record yet = no trigger** (flagged in [ask_nick.md](ask_nick.md))
+2. **Provider.** The attending in the hourly `provider` table at the trigger hour (`prov_npi_shifted`).
+3. **Clock.** The provider has `[t0, t0 + 24 h)` to prone.
+   - **Credit (`prone_credit = 1`):** a new prone episode *starts* in that window.
+   - **Ding (`prone_credit = 0`):** none does.
+4. **Re-trigger.** After the window closes, the next trigger is the first qualifying supine hour at or after `t0 + 24 h`, attributed to whoever is on at that hour. Repeat until the end of the vent episode.
+   - The clock is fixed at 24 h. It does not restart when the patient is turned supine mid-window, so this differs from the earlier draft in proning_criteria.md.
+   - A patient proned at hour 3 who stays prone has no supine hours, so no trigger fires. A trigger can only recur after the patient is supine, PF < 150 and 24 h have passed.
+5. **No back-credit.** A provider is credited only for an episode that starts inside their own window. A patient already prone at a handoff is not a new opportunity for the incoming attending.
+
+Covariates are measured **as of *t0*** (latest value at or before *t0*, with the existing 1-day carry-forward), not aggregated over calendar days. The prone model is therefore not part of the day-level `LPV_final_data.parquet` row structure.
+
+## 3. Wrangler plan: new notebook `vent_ebp_prone_wrangler.ipynb`
+
+The trigger table is not day-level, so it gets its own notebook instead of a section in `vent_ebp_wrangler.ipynb`. Same style as the existing wrangler: DuckDB views for extraction, pandas for the sequential logic, named constants at the top of each cell, `config.json` for paths, `SET TimeZone` from `R_timezone`.
+
+**Setup and what is reused from the main wrangler:**
+- Copy the config/connection cells and the `cohort_meta` cell (episode 1, ≥ 24 h, ICU) so the cohort is identical.
+- Rebuild only the lightweight pieces here: patient, hospitalization, height/BMI, ICU type, COVID, hourly PF pairing (cells 58–61), SF ratio, pH/pCO2.
+- Read, rather than recompute, the externally generated results: `ards_classifier_cohort.csv` and `laps2_data.parquet`. These come from the main wrangler's `run_ards.bat` / `run_laps2.bat` steps, so **the main wrangler must have been run first**.
+- Apply the main wrangler's exclusions (age < 18, unmapped/`'delete'` hospital, trach, ECMO, missing provider). The IBW-not-null exclusion is skipped: it is an LTVV requirement and IBW is not a covariate here.
+- Status: notebook built (`vent_ebp_prone_wrangler.ipynb`). Verified two ways: (1) unit checks on the sequencing/credit/episode functions inside the notebook, (2) an end-to-end run on a hand-built mini CLIF dataset (12 scenarios, all outputs matched hand-computed expectations) and a run on stand-in tables built from the synthetic dataset (schema/type compatibility only). Not yet run on real data.
+
+**Constants (top of first cell):**
+```python
+PRONE_PF_THRESHOLD        = 150   # PF < 150
+PRONE_PEEP_MIN            = 5     # PEEP >= 5
+PRONE_FIO2_MIN            = 0.6   # FiO2 >= 0.60
+PRONE_WINDOW_HOURS        = 24    # provider has this long to prone
+PRONE_POST_INTUBATION_HR  = 0     # earliest trigger = intubation, as in Barker (LTVV uses 5)
+PRONE_MIN_OPPORTUNITIES   = 10   # documented here; applied in the regression step
+```
+There is no episode gap constant: any supine record between two prone records splits an episode (open question in [ask_nick.md](ask_nick.md)).
+
+**Steps:**
+
+1. **Candidate hours.** Reuse `pf_ratio_df` (cell 60). Add `peep_set` to the `fio2_set_df` query (cell 59) from the hourly table, then filter: PF < threshold, FiO2 ≥ min, PEEP ≥ min, hour ≥ intubation + `PRONE_POST_INTUBATION_HR`, `ards_eligible`. `hour_ts` is naive local time, so all position and provider joins go through the same local-time conversion used elsewhere.
+2. **Supine flag.** `merge_asof` each candidate hour to the latest prior `position` record per patient (position timestamps converted to naive local). Keep rows where that record is `not_prone`. A hour with no earlier position record is dropped (no trigger). Log how many candidates this removes, so the effect of Nick's answer can be sized.
+3. **Prone episodes.** Build an episode table from `position`. An episode starts at a `prone` record whose previous record is `not_prone` (or that is the first record), and ends at the last consecutive `prone` record. No minimum gap is applied. Keep `episode_start` and `episode_end`.
+4. **Sequential trigger selection.** Per `hospitalizations_joined_id`, sort the candidates and walk forward:
+   ```
+   t = first candidate
+   while t exists:
+       emit trigger t
+       t = first candidate with hour_ts >= t + 24h
+   ```
+   This depends on the previous trigger, so it is not a pure SQL window. Implement it in pandas (`groupby` + `np.searchsorted` on the sorted candidate times), not a row loop.
+5. **Outcome.** `prone_credit` = 1 if any `episode_start` falls in `[t0, t0 + 24h)`. Also emit `hours_to_prone` (NaN if none) for descriptives.
+6. **Window observability.** Record `window_end_observed` = `min(t0 + 24h, ep1_end, discharge/death)`. Set `window_complete` = FALSE when the vent episode, ECMO start, death or discharge cuts the window short. Incomplete windows without a prone episode are not clean "dings". They are excluded from the primary model and reported in the flowchart, mirroring Barker's alive-through-window sensitivity. Windows that ended early *because* the patient was proned count as credit regardless.
+7. **Provider join.** `provider_data` at `(date, recorded_hour)` of `t0`. Drop rows with null or `'None'` NPI, as in the existing exclusions.
+8. **Covariates as of t0.** Join to the trigger row (code status and vasopressor level are included, per decision):
+   - static: age, sex, race, admit year, Elixhauser, hospital, BMI, ICU type, COVID
+   - dynamic, latest at or before t0: pH, pCO2, SF ratio, LAPS2 (the value for the local date of t0), vent hours since intubation
+   - trigger physiology: `pf_ratio` at trigger, `vent_fio2`, `vent_peep`
+   - **code status** at t0 from `code_status` (latest record at or before t0; full vs. not full; presumed full code until a record exists, as Barker did)
+   - **vasopressor level** at t0 from `medication_admin_continuous`: none, ≤ 0.1, > 0.1 µg/kg/min norepinephrine equivalents (Kotani conversion as in Barker). Uses the latest rates in the hour before t0; unit standardisation to be checked against the dose units in the data
+   - Both were strong in Barker (DNAR/partial OR 0.17; pressor categories OR ~0.4–0.6)
+9. **Exclusions.** Apply the existing pandas exclusions to the trigger table: trach, ECMO (any ECMO before or at t0 removes that trigger, and later ones), age < 18, hospital `'delete'`, missing IBW, missing provider.
+10. **Output.** `intermediate_outputs/prone_opportunities.parquet`, one row per trigger:
+    `hospitalizations_joined_id, mdm_link_id, trigger_seq, trigger_dttm, window_end_dttm, window_complete, prov_npi_shifted, prone_credit, hours_to_prone, pf_ratio, vent_fio2, vent_peep, ards_eligible` + covariates.
+11. **Flowchart counts.** Capture `fc_*` counts (patients, triggers, providers) at each step, as the wrangler already does.
+
+## 4. Regression plan (deferred)
+
+**On hold: no new regression notebook yet.** The plan below is kept for later and will need a new notebook (or a section in the existing one) once the trigger table exists.
+
+New 18-cell **"Prone (event-triggered) Model"** section following the existing pattern (formula → fit → fixed effects → random effects → summary). Existing helper functions (`fit_glmer_model`, `pool_fixed_effects`, `provider_proportion_plot`, `random_effect_aor`, `summarize_model`) should be reusable as-is.
+
+- **Input.** `config.json` gets `data.prone_file` pointing at `intermediate_outputs/prone_opportunities.parquet`. `required_cols` for this dataset is defined separately from the day-level one (fail fast on a stale parquet).
+- **Imputation.** MICE with the same `vars_for_impute` and `m = 5`, run on the trigger table. The Berlin-threshold derived columns are no longer needed (they are the trigger definition).
+- **Outcome.** `prone_credit` (TRUE = adherent, consistent with the other models).
+- **Adjustment set.** Age, race, sex, admit year (reference 2014, year ≥ 2014 as in the current model), Elixhauser, hospital, BMI, SF ratio, pCO2, pH, LAPS2, plus trigger PF ratio (Barker's strongest patient-level predictor), COVID, code status and pressor level.
+- **Random effects.** Intercept on `prov_npi_shifted`.
+- **Provider minimum.** `min_provider_days` becomes `min_provider_opportunities`, counted on this model's own triggers (start at 10; Barker used 2 in the primary analysis and 5 in a sensitivity analysis). This is the only provider filter.
+- **Outputs.** Same as the other models: OR table, forest plot, provider proportion plot, provider AOR dot plot, MOR / ICC / NNT. Add Barker-style **risk- and reliability-adjusted rate** per provider for a reference patient (median continuous, most common categorical), shown as a caterpillar plot.
+- **Retire or keep the day-level Prone model?** Recommendation: keep it in the notebook, labelled as a sensitivity comparison, until the new model has run on real data.
+
+## 5. Statistical considerations
+
+- **Repeated triggers per patient.** Barker used one row per patient, so repeated rows violate independence. The primary model keeps only the provider random intercept (as specified). Sensitivity: add a crossed patient random intercept `(1 | hospitalizations_joined_id)`, and a first-trigger-only model, which is the closest to Barker.
+- **Sequence dependence.** A patient who fails one window and stays eligible generates further triggers with a possibly different provider. This is intended (each provider is judged on their own window) but inflates trigger counts for patients who never prone. Report triggers per patient and share of triggers that are `trigger_seq > 1`.
+- **Rare outcome.** Barker saw 17% proned. Expect a similar or lower rate. Check provider-level zero-event counts before fitting, as the notebook already does for hypoglycemia.
+- **Time trend.** Proning rose sharply in 2020–2022 (Barker Fig 3). Admit year is a fixed effect, and a COVID indicator should be added so the pandemic shift does not load onto providers.
+
+## 6. Validation plan
+
+The synthetic dataset lacks the hourly parquet and `hospitalizations_joined_id`, and its data are sparse (see CLAUDE.md), so validate the sequencing logic with small **hand-built ground-truth cases**, run against the actual trigger function:
+
+| Case | Expected |
+|---|---|
+| Single eligible supine hour, prone at +10 h | 1 trigger, credit |
+| Eligible, never proned, remains eligible for 60 h | Triggers at 0, 24, 48 h, all dings, with the provider at each trigger hour |
+| Proned at +3 h, prone 16 h, turned supine at +19 h with PF < 150 | Only the first trigger. The +19 h hour falls inside the running clock, so no new trigger. Next trigger at ≥ +24 h if still eligible |
+| Attending changes at +7 h, patient proned at +8 h | Credit to the +0 h attending only |
+| Episode starts exactly at t0 + 24 h | Not credited (window is half-open) and creates the next trigger |
+| Trigger hour with PEEP 4, FiO2 0.55, or PF 151 | No trigger |
+| Eligible hour with no earlier position record | No trigger |
+| Second eligible hour at +24 h fails PEEP or FiO2 criteria | No trigger; the next passing hour triggers instead |
+| Extubated at +6 h without proning | `window_complete = FALSE`, excluded from primary model |
+| Already prone at an eligible hour | No trigger |
+| Hospitalization spanning DST change | Not handled: the hourly table is naive local time, so the window is 24 wall-clock hours (23 or 25 elapsed on the two DST days). Accepted; affects at most 1 h of a window twice a year |
+
+Set `SET TimeZone` explicitly when testing SQL (machine default is Europe/Rome).
+
+## 7. Decisions
+
+**Settled:**
+1. **Episode gap threshold:** none for now; any supine record splits an episode. Flagged in [ask_nick.md](ask_nick.md).
+2. **Criteria at every trigger:** each trigger must independently meet PF, PEEP, FiO2 and `ards_eligible`. Barker's two-measurement sustained-hypoxemia requirement is not used.
+3. **No position record:** no trigger. Flagged in [ask_nick.md](ask_nick.md) (treat as supine?).
+4. **Extra covariates:** code status and vasopressor level are added.
+5. **Provider filter:** Barker used only a minimum number of eligible patients per attending (≥ 2 primary, ≥ 5 sensitivity). Plan: no upstream ≥ 25 vent-case filter for this table, only the minimum-opportunities filter in the regression step.
+
+**Still open:**
+- Earliest trigger time is set to intubation for now (`PRONE_POST_INTUBATION_HR = 0`); revisit if early-hour PFs look unstable.
+- Exclusions Barker used that the wrangler may not have: laryngectomy, home vent (Trilogy), direct outside-hospital vent transfer. The existing OSH-transfer counting cells (24–26) can be reused.
+
+## 8. Sensitivity analyses
+
+1. ARDS-documented triggers only (already the filter here, so this becomes the non-ARDS-filtered comparison).
+2. Alive-through-window triggers only (`window_complete` handling).
+3. Providers with ≥ 5 opportunities.
+4. First trigger per patient only (closest to Barker).
+5. Crossed patient random intercept.
+
+## 9. Reconciliation with proning_criteria.md
+
+That draft defines 7 am–7 am windows for all covariates and a credit rule on `episode_start` within a window. This plan replaces that structure for the prone model:
+- Covariates are as-of-trigger, not window aggregates.
+- The 24 h clock is fixed and event-anchored, not restarted by the next supine PF (the draft's last bullet in "Eligibility Trigger").
+- The forward-looking trigger, supine-PF as-of join, and initiating-provider credit rule are carried over unchanged.
+
+Once agreed, proning_criteria.md should be trimmed to match, and CLAUDE.md updated (Wrangler step 4 covariate list, EBP outcomes table, regression model table).
+
+## 10. Build order
+
+1. Prone wrangler notebook: candidate hours → supine flag → episode table → sequential triggers → outcome → provider/covariates → parquet.
+2. Ground-truth tests (section 6) before touching real data.
+3. Regression (deferred until the trigger table is checked): `prone_file` config, required columns, imputation, model section, outputs.
+4. Sensitivity analyses.
+5. Update CLAUDE.md and proning_criteria.md.
