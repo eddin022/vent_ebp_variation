@@ -1,0 +1,34 @@
+{
+  "norepinephrine": [
+    0,
+    3
+  ],
+  "epinephrine": [
+    0,
+    0.1
+  ],
+  "phenylephrine": [
+    0,
+    5
+  ],
+  "dopamine": [
+    0,
+    20
+  ],
+  "metaraminol": [
+    0,
+    10
+  ],
+  "angiotensin": [
+    0,
+    0.2
+  ],
+  "vasopressin": [
+    0,
+    0.1
+  ],
+  "dobutamine": [
+    0,
+    40
+  ]
+}
