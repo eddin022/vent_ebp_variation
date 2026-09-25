@@ -48,7 +48,7 @@ The trigger table is not day-level, so it gets its own notebook instead of a sec
 - Copy the config/connection cells and the `cohort_meta` cell (episode 1, ≥ 24 h, ICU) so the cohort is identical.
 - Rebuild only the lightweight pieces here: patient, hospitalization, height/BMI, ICU type, COVID, hourly PF pairing (cells 58–61), SF ratio, pH/pCO2.
 - Read, rather than recompute, the externally generated results: `ards_classifier_cohort.csv` and `laps2_data.parquet`. These come from the main wrangler's `run_ards.bat` / `run_laps2.bat` steps, so **the main wrangler must have been run first**.
-- Apply the main wrangler's exclusions (age < 18, unmapped/`'delete'` hospital, trach, ECMO, missing provider). The IBW-not-null exclusion is skipped: it is an LTVV requirement and IBW is not a covariate here.
+- Apply the main wrangler's exclusions (age < 18, trach, ECMO, missing provider). The hospital-network exclusion (unmapped/`'delete'`) is applied to the hospital *at the trigger* (hourly table `hospital_id`), not the first hospital of the encounter, because a stitched encounter can span hospitals; the same trigger-time hospital is the model's hospital covariate. The IBW-not-null exclusion is skipped: it is an LTVV requirement and IBW is not a covariate here.
 - Status: notebook built (`vent_ebp_prone_wrangler.ipynb`). Verified two ways: (1) unit checks on the sequencing/credit/episode functions inside the notebook, (2) an end-to-end run on a hand-built mini CLIF dataset (12 scenarios, all outputs matched hand-computed expectations) and a run on stand-in tables built from the synthetic dataset (schema/type compatibility only). Not yet run on real data.
 
 **Constants (top of first cell):**
@@ -64,7 +64,7 @@ There is no episode gap constant: any supine record between two prone records sp
 
 **Steps:**
 
-1. **Candidate blood gases.** Reuse the `pf_ratio_df` pairing (cell 60): each hourly row (FiO2, PEEP) pairs with the nearest PaO2 within 1 h; a blood gas that pairs with two hourly rows keeps the closest row, so each ABG is one candidate at its draw time. Add `peep_set` to the `fio2_set_df` query (cell 59) from the hourly table, then filter: PF < threshold, FiO2 ≥ min, PEEP ≥ min, draw time ≥ intubation + `PRONE_POST_INTUBATION_HR`, `ards_eligible`. `hour_ts` is naive local time, so all position and provider joins go through the same local-time conversion used elsewhere.
+1. **Candidate blood gases.** Each arterial PaO2 is paired with the hourly IMV row (FiO2, PEEP) for the hour that contains it (backward as-of on the hour start, within 1 h). This deliberately differs from the main wrangler's nearest-hour pairing, which can use settings recorded *after* the gas (e.g. FiO2 raised because the gas was poor). A gas outside any IMV hour of vent episode 1 gets no pair. Then filter: PF < threshold, FiO2 ≥ min, PEEP ≥ min, draw time ≥ intubation + `PRONE_POST_INTUBATION_HR`, `ards_eligible`. `hour_ts` is naive local time, so all position and provider joins go through the same local-time conversion used elsewhere.
 2. **Supine flag.** `merge_asof` each candidate hour to the latest prior `position` record per patient (position timestamps converted to naive local). Keep rows where that record is `not_prone`. A hour with no earlier position record is dropped (no trigger). Log how many candidates this removes, so the effect of Nick's answer can be sized.
 3. **Prone episodes.** Build an episode table from `position`. An episode starts at a `prone` record whose previous record is `not_prone` (or that is the first record), and ends at the last consecutive `prone` record. No minimum gap is applied. Keep `episode_start` and `episode_end`.
 4. **Sequential trigger selection.** Per `hospitalizations_joined_id`, sort the candidates and walk forward:
@@ -87,20 +87,20 @@ There is no episode gap constant: any supine record between two prone records sp
    - Both were strong in Barker (DNAR/partial OR 0.17; pressor categories OR ~0.4–0.6)
 9. **Exclusions.** Apply the existing pandas exclusions to the trigger table: trach, ECMO (any ECMO before or at t0 removes that trigger, and later ones), age < 18, hospital `'delete'`, missing IBW, missing provider.
 10. **Output.** `intermediate_outputs/prone_opportunities.parquet`, one row per trigger:
-    `hospitalizations_joined_id, mdm_link_id, trigger_seq, trigger_dttm, window_end_dttm, window_complete, prov_npi_shifted, prone_credit, hours_to_prone, pf_ratio, vent_fio2, vent_peep, ards_eligible` + covariates.
-11. **Flowchart counts.** Capture `fc_*` counts (patients, triggers, providers) at each step, as the wrangler already does.
+    `hospitalizations_joined_id, mdm_link_id, trigger_seq, trigger_dttm, window_end_full, window_end_observed, window_complete, prov_npi_shifted, prone_credit, hours_to_prone, hours_since_intubation, mortality_inhospital, pf_ratio, vent_fio2, vent_peep, ards_eligible` + covariates. `hours_since_intubation` allows a Barker-style first-72-h sensitivity analysis without re-running the wrangler.
+11. **Flowchart counts.** The `fc` dictionary (hospitalizations, blood gases and triggers after each exclusion step) is printed and written to `output_to_box/prone_flowchart_counts.csv` for the Methods flow diagram.
 12. **Table 1** (in the notebook, written as JAMA-style HTML to `output_to_box/`): stratified by in-hospital mortality (`mortality_inhospital`, same definition as the main wrangler: death date on or before discharge date, added to the parquet). Two tables: trigger-level (one row per prone opportunity, all regression variables plus the outcome) and a hospitalization-level companion. Median (IQR); P values from the Wilcoxon rank-sum test (continuous) and chi-square (Fisher exact for sparse 2×2, Monte Carlo permutation for sparse larger tables), formatted per JAMA. Trigger-level P values treat opportunities as independent (clustered within hospitalization), so they are descriptive; the hospitalization-level P values use independent units. Missing counts (before imputation) are in a footnote. Requires `scipy` (added to `pyproject.toml`/`requirements.txt`).
 
-## 4. Regression plan (deferred)
+## 4. Regression plan
 
-**On hold: no new regression notebook yet.** The plan below is kept for later and will need a new notebook (or a section in the existing one) once the trigger table exists.
+**Built:** `vent_ebp_prone_regression.ipynb` (R). Helper functions are reused from `vent_ebp_regressions.ipynb`; new pieces are pooled provider effects, Barker-style risk- and reliability-adjusted rates, and the sensitivity analyses. Tested on simulated data with a known provider effect (recovered MOR and covariate ORs within their CIs); not yet run on real data. Differences from the day-level notebook: the outcome is included in the imputation model, the provider and year filters are applied before imputation, provider AORs are pooled across all imputed models (not just the first), and `summarize_model` picks the provider variance by grouping name so it works with an added patient random intercept.
 
 New 18-cell **"Prone (event-triggered) Model"** section following the existing pattern (formula → fit → fixed effects → random effects → summary). Existing helper functions (`fit_glmer_model`, `pool_fixed_effects`, `provider_proportion_plot`, `random_effect_aor`, `summarize_model`) should be reusable as-is.
 
 - **Input.** `config.json` gets `data.prone_file` pointing at `intermediate_outputs/prone_opportunities.parquet`. `required_cols` for this dataset is defined separately from the day-level one (fail fast on a stale parquet).
 - **Imputation.** MICE with the same `vars_for_impute` and `m = 5`, run on the trigger table. The Berlin-threshold derived columns are no longer needed (they are the trigger definition).
 - **Outcome.** `prone_credit` (TRUE = adherent, consistent with the other models).
-- **Adjustment set.** Age, race, sex, admit year (reference 2014, year ≥ 2014 as in the current model), Elixhauser, hospital, BMI, SF ratio, pCO2, pH, LAPS2, plus trigger PF ratio (Barker's strongest patient-level predictor), COVID, code status and pressor level.
+- **Adjustment set.** Age, race, sex, admit year (reference 2014, year ≥ 2014 as in the current model), Elixhauser, hospital, BMI, SF ratio, pCO2 (per 10 mmHg), pH (per 0.1), LAPS2, plus trigger PF ratio (Barker's strongest patient-level predictor), COVID, code status, pressor level and ICU type (Barker adjusted for ICU location; medical ICU is the reference).
 - **Random effects.** Intercept on `prov_npi_shifted`.
 - **Provider minimum.** `min_provider_days` becomes `min_provider_opportunities`, counted on this model's own triggers (set to 3 for now; Barker used 2 in the primary analysis and 5 in a sensitivity analysis, which becomes a natural sensitivity threshold). This is the only provider filter.
 - **Outputs.** Same as the other models: OR table, forest plot, provider proportion plot, provider AOR dot plot, MOR / ICC / NNT. Add Barker-style **risk- and reliability-adjusted rate** per provider for a reference patient (median continuous, most common categorical), shown as a caterpillar plot.
@@ -148,11 +148,15 @@ Set `SET TimeZone` explicitly when testing SQL (machine default is Europe/Rome).
 
 ## 8. Sensitivity analyses
 
-1. ARDS-documented triggers only (already the filter here, so this becomes the non-ARDS-filtered comparison).
-2. Complete-window triggers only (`window_complete == TRUE`), the analogue of Barker's alive-through-window sensitivity.
-3. Providers with ≥ 5 opportunities.
-4. First trigger per patient only (closest to Barker).
-5. Crossed patient random intercept.
+Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model and adding a row to the summary report:
+
+1. Complete-window opportunities only (`window_complete == TRUE`), the analogue of Barker's alive-through-window sensitivity.
+2. First remaining opportunity per hospitalization (closest to Barker's one row per patient).
+3. Opportunities in the first 72 h after intubation only (Barker's eligibility window; uses `hours_since_intubation`).
+4. Providers with ≥ 5 opportunities.
+5. Patient (hospitalization) random intercept added for repeated opportunities.
+
+Not implemented: an analysis restricted to non-ARDS-classified patients (the wrangler keeps only ARDS-eligible hospitalizations).
 
 ## 9. Reconciliation with proning_criteria.md
 
@@ -172,6 +176,9 @@ Once agreed, proning_criteria.md should be trimmed to match, and CLAUDE.md updat
 5. Update CLAUDE.md and proning_criteria.md.
 
 ## 11. Known limitations (implementation review)
+
+- **Selection.** The starter cohort requires a first vent episode of at least 24 h (inherited from the main wrangler), so patients extubated or dying earlier are not in the population; Barker had no such requirement.
+- **Imputation ignores clustering by provider** (as in the day-level notebook), which can bias the provider variance slightly toward zero. Provider AOR intervals use the conditional variance of the random effects and do not include uncertainty in the fixed effects or variance parameters; the MOR CI is a delta-method Wald interval.
 
 - **Collect vs result time.** The clock starts at the blood gas *collection* time; the result is available later. A prone turn between collection and result still earns credit.
 - **PaO2 outliers are not screened** (the main wrangler doesn't either). A spuriously low PaO2 creates a trigger; consider CLIF's outlier range for `po2_arterial`.
