@@ -93,7 +93,7 @@ There is no episode gap constant: any supine record between two prone records sp
 
 ## 4. Regression plan
 
-**Built:** `vent_ebp_prone_regression.ipynb` (R). The provider minimum (≥ 3 opportunities) is applied after imputation, so the imputation uses every provider's opportunities and a sensitivity analysis can drop the minimum entirely. Helper functions are reused from `vent_ebp_regressions.ipynb`; new pieces are pooled provider effects, Barker-style risk- and reliability-adjusted rates, and the sensitivity analyses. Tested on simulated data with a known provider effect (recovered MOR and covariate ORs within their CIs); not yet run on real data. Differences from the day-level notebook: the outcome is included in the imputation model, the provider and year filters are applied before imputation, provider AORs are pooled across all imputed models (not just the first), and `summarize_model` picks the provider variance by grouping name so it works with an added patient random intercept.
+**Built:** `vent_ebp_prone_regression.ipynb` (R). Helper functions are reused from `vent_ebp_regressions.ipynb`; new pieces are pooled provider effects, Barker-style risk- and reliability-adjusted rates, and the sensitivity analyses. Tested on simulated data with a known provider effect (recovered MOR and covariate ORs within their CIs); not yet run on real data. Differences from the day-level notebook: the outcome is included in the imputation model, the provider and year filters are applied before imputation, provider AORs are pooled across all imputed models (not just the first), and `summarize_model` picks the provider variance by grouping name so it works with an added patient random intercept.
 
 New 18-cell **"Prone (event-triggered) Model"** section following the existing pattern (formula → fit → fixed effects → random effects → summary). Existing helper functions (`fit_glmer_model`, `pool_fixed_effects`, `provider_proportion_plot`, `random_effect_aor`, `summarize_model`) should be reusable as-is.
 
@@ -154,8 +154,7 @@ Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model 
 2. First remaining opportunity per hospitalization (closest to Barker's one row per patient).
 3. Opportunities in the first 72 h after intubation only (Barker's eligibility window; uses `hours_since_intubation`).
 4. Providers with ≥ 5 opportunities.
-5. No provider minimum (every provider, including those with 1–2 opportunities).
-6. Patient (hospitalization) random intercept added for repeated opportunities.
+5. Patient (hospitalization) random intercept added for repeated opportunities.
 
 Not implemented: an analysis restricted to non-ARDS-classified patients (the wrangler keeps only ARDS-eligible hospitalizations).
 

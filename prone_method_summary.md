@@ -55,7 +55,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 ## Statistical analysis
 
 - Missing covariates (BMI, LAPS2, pH, PCO2, SF ratio) were imputed with multiple imputation by chained equations (m=5, 5 iterations, seeded). The imputation model included all analytic covariates and the outcome.
-- Analytic sample: admissions from 2014 on (applied before imputation) and providers with ≥3 opportunities (applied after imputation, so the imputation used every provider's opportunities).
+- Analytic sample: admissions from 2014 on and providers with ≥3 opportunities.
 - Mixed-effects logistic regression (lme4, bobyqa optimizer) with a random intercept for provider. The fixed effects are the covariates above. Continuous covariates were rescaled (per decade of age, per 5 kg/m² BMI, per 10 PF/SF units, per 10 mm Hg PCO2, per 0.1 pH, per SD for LAPS2 and Elixhauser).
 - Reference categories: White, female, 2014, medical ICU, no vasopressors, reference hospital.
 - Estimates were pooled with Rubin's Rules (mitml, Barnard-Rubin degrees of freedom). Fixed effects are reported as odds ratios with 95% CIs.
@@ -69,7 +69,6 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
   - first opportunity per hospitalization
   - opportunities within 72 h of intubation
   - providers with ≥5 opportunities
-  - no provider minimum (all providers, including those with 1–2 opportunities)
   - an added hospitalization random intercept
 - Table 1 describes the analytic sample of the regression (admissions from 2014 on, providers with ≥3 opportunities) and is stratified by in-hospital mortality (death on or before the discharge date, or discharge category "Expired"). It uses medians (IQR) and counts (%). P values come from the Wilcoxon rank-sum test and the χ² test, with Fisher exact or a Monte Carlo permutation test for sparse cells. They treat opportunities as independent.
 - Software: Python 3 (pandas, DuckDB, SciPy) and R 4.3 (lme4, mice, mitml).
