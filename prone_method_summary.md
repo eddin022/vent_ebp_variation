@@ -11,7 +11,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 ## Population
 
 - Adults (≥18 y) in an ICU on invasive mechanical ventilation (IMV), first IMV episode lasting ≥24 h.
-- The hospitalization had to be classified as having persistent hypoxemic respiratory failure by a PROSEVA-style rule (`ards_eligible`).
+- Eligibility is defined on hypoxemia physiology alone (see below), as in Barker. ARDS status is not an inclusion criterion; it is captured as a covariate (`ards_eligible`, from an external PROSEVA-style classifier), defaulting to "not eligible" when no classifier result exists for a hospitalization.
 - Excluded:
   - hospitals outside the study network
   - blood gases at or after the first ECMO record or first tracheostomy record
@@ -20,7 +20,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 ## Prone-positioning opportunity (unit of analysis)
 
 - An opportunity begins at the collection time of an arterial PaO2 (*t0*) when all of these hold:
-  - PaO2:FiO2 <150, using the set FiO2 and PEEP from the hourly ventilator record for the hour containing the draw (FiO2 ≥0.6, PEEP ≥5 cm H2O)
+  - PaO2:FiO2 ≤150 (inclusive, matching Barker's exact threshold), using the set FiO2 and PEEP from the hourly ventilator record for the hour containing the draw (FiO2 ≥0.6, PEEP ≥5 cm H2O)
   - the draw falls after the first IMV record and before the end of the first vent episode
   - the patient is supine: the latest earlier position record is "not prone" (no earlier position record means no opportunity)
 - The provider's window is fixed at 24 h: [*t0*, *t0* + 24 h). Proning the patient, or a change in position, does not end or restart it. A qualifying gas inside the window is not a new opportunity.
@@ -48,6 +48,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 - BMI from the nearest recorded weight and height; LAPS2 for the date of *t0* (up to 1 day back).
 - pH and PCO2 (arterial or venous, latest within 24 h); SpO2:FiO2 ratio (SpO2 within 1 h); PaO2:FiO2 at *t0*.
 - SARS-CoV-2 positive within 14 days before *t0*.
+- ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists. Descriptive only — not used to select the population.
 - Code status: latest record before *t0*, presumed full code if none; "not full" is any other category.
 - Vasopressor exposure: hourly norepinephrine equivalents (Goradia et al. 2021; drugs in mcg/kg/min, vasopressin in units/min), taken from the latest completed hour within 12 h before *t0* and categorized as none, ≤0.1 or >0.1 µg/kg/min. Doses with unrecognized units or outside prespecified ranges were excluded.
 - Time from intubation to *t0*.
@@ -79,3 +80,5 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
   - Patients are turned supine for about 4 h, PF is rechecked, and they are re-proned by protocol.
   - Such a re-prone earns credit for the attending at the first qualifying blood gas after the rest, even though it is protocol rather than a new decision.
   - Open question (question 7 in `ask_nick.md`): should a short supine interval, or a gas drawn soon after the last prone episode, not start a new opportunity?
+- **A single qualifying blood gas triggers an opportunity; Barker required two.** She required qualifying PF/FiO2/PEEP measurements at both 0–36 h and 36–72 h after intubation ("sustained hypoxemia") before a patient counted as eligible, unless proned within 24 h of a single (0–72 h) qualifying measurement ("nonsustained" pathway). We trigger on one measurement with no second-measurement confirmation.
+  - Open question (question 9 in `ask_nick.md`): should we add a similar second-measurement confirmation, either as the primary trigger definition or as a sensitivity analysis?

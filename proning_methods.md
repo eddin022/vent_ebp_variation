@@ -11,7 +11,7 @@ Related: [proning_criteria.md](proning_criteria.md) (earlier window-based draft;
 | Element | Barker | This project |
 |---|---|---|
 | Question | Attending-level variability in prone initiation among eligible patients | Same |
-| Eligibility physiology | PaO2/FiO2 ≤ 150, FiO2 ≥ 60%, PEEP ≥ 5 | PF < 150, FiO2 ≥ 0.6, PEEP ≥ 5 (project's existing Berlin thresholds), plus `ards_eligible` |
+| Eligibility physiology | PaO2/FiO2 ≤ 150, FiO2 ≥ 60%, PEEP ≥ 5 | PF ≤ 150, FiO2 ≥ 0.6, PEEP ≥ 5 — matches Barker's thresholds exactly, inclusive of 150. `ards_eligible` is **not** part of eligibility (see below); it is a descriptive covariate only, as in Barker |
 | Outcome | Prone within a fixed window after eligibility | Prone episode starts within 24 h of the trigger |
 | Attribution | The attending at the moment eligibility is met; a later attending is not credited | Attending at the trigger hour |
 | Model | Mixed-effects logistic, random attending intercept | `glmer` binomial, random intercept `prov_npi_shifted`, pooled with Rubin's Rules |
@@ -26,9 +26,9 @@ Barker has one row per patient. Here, **one row per prone opportunity**: an even
 
 1. **Trigger (time *t0*).** *t0 is the PaO2 draw time* (not the hour bucket), so a prone turn earlier in the same hour cannot earn credit. The first time the patient is *unproned* and meets all of:
    - on IMV, in ICU, episode 1, from intubation onward (as in Barker; the LTVV 5 h delay is not applied, revisit later if needed). The blood gas must be drawn after the first IMV record and before the end of vent episode 1. An optional cap (`PRONE_MAX_HOURS_POST_INTUBATION`, default none) can restrict triggers to early ventilation, as Barker's 72 h window does (open question in ask_nick.md)
-   - paired PF < 150 with PEEP ≥ 5 and FiO2 ≥ 0.6 at that hour. **Every trigger must independently meet these criteria**, so nothing carries over from an earlier trigger
-   - `ards_eligible`
+   - paired PF ≤ 150 with PEEP ≥ 5 and FiO2 ≥ 0.6 at that hour (inclusive of 150, matching Barker exactly). **Every trigger must independently meet these criteria**, so nothing carries over from an earlier trigger
    - supine: a `not_prone` `position` record exists and is the latest one before the hour. **No position record yet = no trigger** (flagged in [ask_nick.md](ask_nick.md))
+   - `ards_eligible` is **not** part of this list. It is joined onto every opportunity as a covariate, defaulting to 0 when the external classifier has no result, but it never excludes a hospitalization or an opportunity (revised from an earlier version of this plan; matches Barker, who defined eligibility on hypoxemia physiology alone and used ARDS status only descriptively / in a sensitivity subgroup)
 2. **Provider.** The attending in the hourly `provider` table at the trigger hour (`prov_npi_shifted`).
 3. **Clock.** The provider has `[t0, t0 + 24 h)` to prone.
    - **Credit (`prone_credit = 1`):** a new prone episode *starts* in that window.
@@ -53,7 +53,7 @@ The trigger table is not day-level, so it gets its own notebook instead of a sec
 
 **Constants (top of first cell):**
 ```python
-PRONE_PF_THRESHOLD        = 150   # PF < 150
+PRONE_PF_THRESHOLD        = 150   # PF <= 150 (Barker's exact threshold; inclusive)
 PRONE_PEEP_MIN            = 5     # PEEP >= 5
 PRONE_FIO2_MIN            = 0.6   # FiO2 >= 0.60
 PRONE_WINDOW_HOURS        = 24    # provider has this long to prone
@@ -64,7 +64,7 @@ There is no episode gap constant: any supine record between two prone records sp
 
 **Steps:**
 
-1. **Candidate blood gases.** Each arterial PaO2 is paired with the hourly IMV row (FiO2, PEEP) for the hour that contains it (backward as-of on the hour start, within 1 h). This deliberately differs from the main wrangler's nearest-hour pairing, which can use settings recorded *after* the gas (e.g. FiO2 raised because the gas was poor). A gas outside any IMV hour of vent episode 1 gets no pair. Then filter: PF < threshold, FiO2 ≥ min, PEEP ≥ min, draw time ≥ intubation + `PRONE_POST_INTUBATION_HR`, `ards_eligible`. `hour_ts` is naive local time, so all position and provider joins go through the same local-time conversion used elsewhere.
+1. **Candidate blood gases.** Each arterial PaO2 is paired with the hourly IMV row (FiO2, PEEP) for the hour that contains it (backward as-of on the hour start, within 1 h). This deliberately differs from the main wrangler's nearest-hour pairing, which can use settings recorded *after* the gas (e.g. FiO2 raised because the gas was poor). A gas outside any IMV hour of vent episode 1 gets no pair. Then filter: PF ≤ threshold, FiO2 ≥ min, PEEP ≥ min, draw time ≥ intubation + `PRONE_POST_INTUBATION_HR`. `ards_eligible` is not a filter here (see section 7). `hour_ts` is naive local time, so all position and provider joins go through the same local-time conversion used elsewhere.
 2. **Supine flag.** `merge_asof` each candidate hour to the latest prior `position` record per patient (position timestamps converted to naive local). Keep rows where that record is `not_prone`. A hour with no earlier position record is dropped (no trigger). Log how many candidates this removes, so the effect of Nick's answer can be sized.
 3. **Prone episodes.** Build an episode table from `position`. An episode starts at a `prone` record whose previous record is `not_prone` (or that is the first record), and ends at the last consecutive `prone` record. No minimum gap is applied. Keep `episode_start` and `episode_end`.
 4. **Sequential trigger selection.** Per `hospitalizations_joined_id`, sort the candidates and walk forward:
@@ -125,6 +125,8 @@ The synthetic dataset lacks the hourly parquet and `hospitalizations_joined_id`,
 | Attending changes at +7 h, patient proned at +8 h | Credit to the +0 h attending only |
 | Episode starts exactly at t0 + 24 h | Not credited (window is half-open) and creates the next trigger |
 | Trigger hour with PEEP 4, FiO2 0.55, or PF 151 | No trigger |
+| Trigger hour with PF exactly 150 | Triggers (inclusive threshold, matching Barker) |
+| Hospitalization with no ARDS classifier row, or classified ARDS-ineligible | Still triggers if physiologically eligible; `ards_eligible` = 0 on its opportunities |
 | Eligible hour with no earlier position record | No trigger |
 | Second eligible hour at +24 h fails PEEP or FiO2 criteria | No trigger; the next passing hour triggers instead |
 | Extubated at +6 h without proning | Kept as a ding, `window_complete = FALSE` |
@@ -137,10 +139,11 @@ Set `SET TimeZone` explicitly when testing SQL (machine default is Europe/Rome).
 
 **Settled:**
 1. **Episode gap threshold:** none for now; any supine record splits an episode. Flagged in [ask_nick.md](ask_nick.md).
-2. **Criteria at every trigger:** each trigger must independently meet PF, PEEP, FiO2 and `ards_eligible`. Barker's two-measurement sustained-hypoxemia requirement is not used.
+2. **Criteria at every trigger:** each trigger must independently meet PF (≤ 150, inclusive), PEEP and FiO2. Barker's two-measurement sustained-hypoxemia requirement is not used (open question 9 in [ask_nick.md](ask_nick.md): should a second confirmatory measurement be required, as she did?).
 3. **No position record:** no trigger. Flagged in [ask_nick.md](ask_nick.md) (treat as supine?).
 4. **Extra covariates:** code status and vasopressor level are added.
 5. **Provider filter:** Barker used only a minimum number of eligible patients per attending (≥ 2 primary, ≥ 5 sensitivity). Plan: no upstream ≥ 25 vent-case filter for this table, only the minimum-opportunities filter in the regression step.
+6. **ARDS status is not an inclusion gate.** An earlier version of this pipeline required `ards_eligible == 1` to enter the cohort (an inner join on the external classifier plus a hard filter). This has been removed to match Barker, who defined eligibility on hypoxemia physiology alone: `ards_eligible` is now joined with a `LEFT JOIN` and defaults to 0 when the classifier has no result for a hospitalization, and no hospitalization or opportunity is dropped for being ARDS-ineligible or unclassified. It remains available as a descriptive covariate and a candidate for a Barker-style "ARDS-documented only" sensitivity analysis (not yet implemented; see section 8).
 
 **Still open:**
 - Earliest trigger time is set to intubation for now (`PRONE_POST_INTUBATION_HR = 0`); revisit if early-hour PFs look unstable.
@@ -156,7 +159,7 @@ Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model 
 4. Providers with ≥ 5 opportunities.
 5. Patient (hospitalization) random intercept added for repeated opportunities.
 
-Not implemented: an analysis restricted to non-ARDS-classified patients (the wrangler keeps only ARDS-eligible hospitalizations).
+Not implemented: a Barker-style sensitivity analysis restricted to `ards_eligible == 1` opportunities. This is now straightforward to add, since `ards_eligible` is a genuine (non-constant) covariate rather than a hard inclusion gate (section 7, decision 6); see the todo list.
 
 ## 9. Reconciliation with proning_criteria.md
 
