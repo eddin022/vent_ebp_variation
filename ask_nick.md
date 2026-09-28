@@ -8,7 +8,7 @@
 
 3. **PaO2 collect vs result.** The clock starts at the blood gas collection time rather than the result time; is that acceptable?
 
-4. **Minimum opportunities per provider.** Set to 3 for now (Barker: 2 primary, 5 sensitivity). Confirm, and whether 5 should be the sensitivity threshold.
+4. ~~**Minimum opportunities per provider.**~~ **Resolved:** raised to 20 (from 3; Barker used 2 primary, 5 sensitivity). The "providers with >= X opportunities" sensitivity threshold was correspondingly raised from 5 to 50, since 5 is now below the primary filter and would otherwise be a no-op (it subsets data the primary filter has already restricted to >=20). Open sub-question: the primary filter runs *before* MICE imputation, so testing a *looser* threshold (below 20) as a sensitivity analysis isn't a simple constant change — it would need the filter moved to after imputation, which was built and then deliberately reverted earlier in this project. Ask before re-adding it if a lower-bound sensitivity check is wanted.
 
 5. **SF ratio alongside PF ratio.** Should SF ratio stay in the model, or should the adjustment set use PF only?
 

@@ -58,7 +58,7 @@ PRONE_PEEP_MIN            = 5     # PEEP >= 5
 PRONE_FIO2_MIN            = 0.6   # FiO2 >= 0.60
 PRONE_WINDOW_HOURS        = 24    # provider has this long to prone
 PRONE_POST_INTUBATION_HR  = 0     # earliest trigger = intubation, as in Barker (LTVV uses 5)
-PRONE_MIN_OPPORTUNITIES   = 3    # documented here; applied in the regression step
+PRONE_MIN_OPPORTUNITIES   = 20   # documented here; applied in the regression step (raised from 3; see ask_nick.md #4)
 ```
 There is no episode gap constant: any supine record between two prone records splits an episode (open question in [ask_nick.md](ask_nick.md)).
 
@@ -89,7 +89,7 @@ There is no episode gap constant: any supine record between two prone records sp
 10. **Output.** `intermediate_outputs/prone_opportunities.parquet`, one row per trigger:
     `hospitalizations_joined_id, mdm_link_id, trigger_seq, trigger_dttm, window_end_full, window_end_observed, window_complete, prov_npi_shifted, prone_credit, hours_to_prone, hours_since_intubation, mortality_inhospital, pf_ratio, vent_fio2, vent_peep, ards_eligible` + covariates. `hours_since_intubation` allows a Barker-style first-72-h sensitivity analysis without re-running the wrangler.
 11. **Flowchart counts.** The `fc` dictionary (hospitalizations, blood gases and triggers after each exclusion step) is printed and written to `output_to_box/prone_flowchart_counts.csv` for the Methods flow diagram.
-12. **Table 1** (in the notebook, written as JAMA-style HTML to `output_to_box/`): stratified by in-hospital mortality (`mortality_inhospital` = death date on or before discharge date, or `discharge_category` ILIKE `%expired%`; hospice is not counted; added to the parquet). Two tables: trigger-level (one row per prone opportunity, all regression variables plus the outcome) and a hospitalization-level companion. Both describe the regression's analytic sample: admissions from 2014 on, then providers with ≥ 3 opportunities (`PRONE_MIN_ADMIT_YEAR`, `PRONE_MIN_OPPORTUNITIES`; keep in sync with `prone_filter` in the regression notebook). Median (IQR); P values from the Wilcoxon rank-sum test (continuous) and chi-square (Fisher exact for sparse 2×2, Monte Carlo permutation for sparse larger tables), formatted per JAMA. Trigger-level P values treat opportunities as independent (clustered within hospitalization), so they are descriptive; the hospitalization-level P values use independent units. Missing counts (before imputation) are in a footnote. Requires `scipy` (added to `pyproject.toml`/`requirements.txt`).
+12. **Table 1** (in the notebook, written as JAMA-style HTML to `output_to_box/`): stratified by in-hospital mortality (`mortality_inhospital` = death date on or before discharge date, or `discharge_category` ILIKE `%expired%`; hospice is not counted; added to the parquet). Two tables: trigger-level (one row per prone opportunity, all regression variables plus the outcome) and a hospitalization-level companion. Both describe the regression's analytic sample: admissions from 2014 on, then providers with ≥ 20 opportunities (`PRONE_MIN_ADMIT_YEAR`, `PRONE_MIN_OPPORTUNITIES`; keep in sync with `prone_filter` in the regression notebook). Median (IQR); P values from the Wilcoxon rank-sum test (continuous) and chi-square (Fisher exact for sparse 2×2, Monte Carlo permutation for sparse larger tables), formatted per JAMA. Trigger-level P values treat opportunities as independent (clustered within hospitalization), so they are descriptive; the hospitalization-level P values use independent units. Missing counts (before imputation) are in a footnote. Requires `scipy` (added to `pyproject.toml`/`requirements.txt`).
 
 ## 4. Regression plan
 
@@ -102,7 +102,7 @@ New 18-cell **"Prone (event-triggered) Model"** section following the existing p
 - **Outcome.** `prone_credit` (TRUE = adherent, consistent with the other models).
 - **Adjustment set.** Age, race, sex, admit year (reference 2014, year ≥ 2014 as in the current model), Elixhauser, hospital, BMI, SF ratio, pCO2 (per 10 mmHg), pH (per 0.1), LAPS2, plus trigger PF ratio (Barker's strongest patient-level predictor), COVID, code status, pressor level and ICU type (Barker adjusted for ICU location; medical ICU is the reference).
 - **Random effects.** Intercept on `prov_npi_shifted`.
-- **Provider minimum.** `min_provider_days` becomes `min_provider_opportunities`, counted on this model's own triggers (set to 3 for now; Barker used 2 in the primary analysis and 5 in a sensitivity analysis, which becomes a natural sensitivity threshold). This is the only provider filter.
+- **Provider minimum.** `min_provider_days` becomes `min_provider_opportunities`, counted on this model's own triggers (raised to 20; Barker used 2 in the primary analysis and 5 in a sensitivity analysis). Applied *before* imputation, so it also defines Table 1's analytic sample. This is the only provider filter. Because it filters `data` before imputation, testing a *looser* threshold (below 20) isn't a simple constant change — it would need the filter moved after imputation, which was built and then deliberately reverted earlier in this project's history; ask before re-adding it.
 - **Outputs.** Same as the other models: OR table, forest plot, provider proportion plot, provider AOR dot plot, MOR / ICC / NNT. Add Barker-style **risk- and reliability-adjusted rate** per provider for a reference patient (median continuous, most common categorical), shown as a caterpillar plot.
 - **Retire or keep the day-level Prone model?** Recommendation: keep it in the notebook, labelled as a sensitivity comparison, until the new model has run on real data.
 
@@ -156,7 +156,7 @@ Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model 
 1. Complete-window opportunities only (`window_complete == TRUE`), the analogue of Barker's alive-through-window sensitivity.
 2. First remaining opportunity per hospitalization (closest to Barker's one row per patient).
 3. Opportunities in the first 72 h after intubation only (Barker's eligibility window; uses `hours_since_intubation`).
-4. Providers with ≥ 5 opportunities.
+4. Providers with ≥ 50 opportunities (raised from 5, since 5 is now below the 20-opportunity primary filter and would otherwise be a no-op: it subsets the already-filtered `prone_data`, not the raw pre-filter data).
 5. Patient (hospitalization) random intercept added for repeated opportunities.
 
 Not implemented: a Barker-style sensitivity analysis restricted to `ards_eligible == 1` opportunities. This is now straightforward to add, since `ards_eligible` is a genuine (non-constant) covariate rather than a hard inclusion gate (section 7, decision 6); see the todo list.
