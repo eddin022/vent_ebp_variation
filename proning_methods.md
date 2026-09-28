@@ -11,12 +11,12 @@ Related: [proning_criteria.md](proning_criteria.md) (earlier window-based draft;
 | Element | Barker | This project |
 |---|---|---|
 | Question | Attending-level variability in prone initiation among eligible patients | Same |
-| Eligibility physiology | PaO2/FiO2 ≤ 150, FiO2 ≥ 60%, PEEP ≥ 5 | PF ≤ 150, FiO2 ≥ 0.6, PEEP ≥ 5 — matches Barker's thresholds exactly, inclusive of 150. `ards_eligible` is **not** part of eligibility (see below); it is a descriptive covariate only, as in Barker |
+| Eligibility physiology | PaO2/FiO2 ≤ 150, FiO2 ≥ 60%, PEEP ≥ 5 | PF ≤ 150, FiO2 ≥ 0.6, PEEP ≥ 5 — matches Barker's thresholds exactly, inclusive of 150. Whether `ards_eligible` also gates the cohort is a toggle (see below); by default it does, unlike Barker |
 | Outcome | Prone within a fixed window after eligibility | Prone episode starts within 24 h of the trigger |
 | Attribution | The attending at the moment eligibility is met; a later attending is not credited | Attending at the trigger hour |
 | Model | Mixed-effects logistic, random attending intercept | `glmer` binomial, random intercept `prov_npi_shifted`, pooled with Rubin's Rules |
 | Provider metrics | Median OR, caterpillar plot of risk/reliability-adjusted rates | MOR, ICC, provider AOR dot plot, provider proportion plot |
-| Sensitivity analyses | ARDS-documented only; alive through window; attendings with ≥ 5 opportunities | Same three, plus two new ones (section 8) |
+| Sensitivity analyses | ARDS-documented only; alive through window; attendings with ≥ 5 opportunities | ARDS-documented only is the `require_ards_eligible` toggle (default `TRUE`, so it's actually the primary analysis here, not a sensitivity subset); alive-through-window and provider-count sensitivities are in section 8, plus two new ones |
 | Provider filter | Attendings with ≥ 2 eligible patients (primary), ≥ 5 (sensitivity); critical-care trained only | Minimum opportunities per provider in the regression step (section 4). The project's ≥ 25 vent-case filter is not used |
 | Exclusions | Trach, ECMO before criteria, home vent, outside-hospital transfer on vent | Existing wrangler exclusions; home vent, laryngectomy and OSH-transfer handling to be confirmed (section 7) |
 
@@ -28,7 +28,7 @@ Barker has one row per patient. Here, **one row per prone opportunity**: an even
    - on IMV, in ICU, episode 1, from intubation onward (as in Barker; the LTVV 5 h delay is not applied, revisit later if needed). The blood gas must be drawn after the first IMV record and before the end of vent episode 1. An optional cap (`PRONE_MAX_HOURS_POST_INTUBATION`, default none) can restrict triggers to early ventilation, as Barker's 72 h window does (open question in ask_nick.md)
    - paired PF ≤ 150 with PEEP ≥ 5 and FiO2 ≥ 0.6 at that hour (inclusive of 150, matching Barker exactly). **Every trigger must independently meet these criteria**, so nothing carries over from an earlier trigger
    - supine: a `not_prone` `position` record exists and is the latest one before the hour. **No position record yet = no trigger** (flagged in [ask_nick.md](ask_nick.md))
-   - `ards_eligible` is **not** part of this list. It is joined onto every opportunity as a covariate, defaulting to 0 when the external classifier has no result, but it never excludes a hospitalization or an opportunity (revised from an earlier version of this plan; matches Barker, who defined eligibility on hypoxemia physiology alone and used ARDS status only descriptively / in a sensitivity subgroup)
+   - `ards_eligible` is joined onto every opportunity as a covariate, defaulting to 0 when the external classifier has no result. Whether it *also* excludes a hospitalization or opportunity is controlled by a toggle, `PRONE_REQUIRE_ARDS_ELIGIBLE` in the wrangler / `prone_filter$require_ards_eligible` in the regression notebook (default `TRUE`, the historical behavior); setting it `FALSE` matches Barker, who defined eligibility on hypoxemia physiology alone and used ARDS status only descriptively / in a sensitivity subgroup
 2. **Provider.** The attending in the hourly `provider` table at the trigger hour (`prov_npi_shifted`).
 3. **Clock.** The provider has `[t0, t0 + 24 h)` to prone.
    - **Credit (`prone_credit = 1`):** a new prone episode *starts* in that window.
@@ -126,7 +126,7 @@ The synthetic dataset lacks the hourly parquet and `hospitalizations_joined_id`,
 | Episode starts exactly at t0 + 24 h | Not credited (window is half-open) and creates the next trigger |
 | Trigger hour with PEEP 4, FiO2 0.55, or PF 151 | No trigger |
 | Trigger hour with PF exactly 150 | Triggers (inclusive threshold, matching Barker) |
-| Hospitalization with no ARDS classifier row, or classified ARDS-ineligible | Still triggers if physiologically eligible; `ards_eligible` = 0 on its opportunities |
+| Hospitalization with no ARDS classifier row, or classified ARDS-ineligible | `ards_eligible` = 0; excluded from the cohort when `PRONE_REQUIRE_ARDS_ELIGIBLE`/`require_ards_eligible` is `TRUE` (default), otherwise still triggers if physiologically eligible |
 | Eligible hour with no earlier position record | No trigger |
 | Second eligible hour at +24 h fails PEEP or FiO2 criteria | No trigger; the next passing hour triggers instead |
 | Extubated at +6 h without proning | Kept as a ding, `window_complete = FALSE` |
@@ -143,7 +143,7 @@ Set `SET TimeZone` explicitly when testing SQL (machine default is Europe/Rome).
 3. **No position record:** no trigger. Flagged in [ask_nick.md](ask_nick.md) (treat as supine?).
 4. **Extra covariates:** code status and vasopressor level are added.
 5. **Provider filter:** Barker used only a minimum number of eligible patients per attending (≥ 2 primary, ≥ 5 sensitivity). Plan: no upstream ≥ 25 vent-case filter for this table, only the minimum-opportunities filter in the regression step.
-6. **ARDS status is not an inclusion gate.** An earlier version of this pipeline required `ards_eligible == 1` to enter the cohort (an inner join on the external classifier plus a hard filter). This has been removed to match Barker, who defined eligibility on hypoxemia physiology alone: `ards_eligible` is now joined with a `LEFT JOIN` and defaults to 0 when the classifier has no result for a hospitalization, and no hospitalization or opportunity is dropped for being ARDS-ineligible or unclassified. It remains available as a descriptive covariate and a candidate for a Barker-style "ARDS-documented only" sensitivity analysis (not yet implemented; see section 8).
+6. **ARDS inclusion gate is a toggle.** `ards_eligible` is always joined with a `LEFT JOIN` and defaults to 0 when the external classifier has no result for a hospitalization, so it is always available as a covariate. Whether it *also* excludes hospitalizations/opportunities from the cohort is controlled by `PRONE_REQUIRE_ARDS_ELIGIBLE` (wrangler constants cell) and the matching `prone_filter$require_ards_eligible` (regression notebook), both defaulting to `TRUE` (the historical behavior: an inner join plus a hard `== 1` filter). Setting either to `FALSE` matches Barker, who defined eligibility on hypoxemia physiology alone and never gated inclusion on ARDS status; the wrangler-level toggle changes who enters the cohort (and Table 1), while the regression-level toggle is a quick way to re-run the analytic sample without rebuilding the parquet (a no-op if the wrangler already excluded on `ards_eligible`).
 
 **Still open:**
 - Earliest trigger time is set to intubation for now (`PRONE_POST_INTUBATION_HR = 0`); revisit if early-hour PFs look unstable.
@@ -159,7 +159,7 @@ Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model 
 4. Providers with ≥ 50 opportunities (raised from 5, since 5 is now below the 20-opportunity primary filter and would otherwise be a no-op: it subsets the already-filtered `prone_data`, not the raw pre-filter data).
 5. Patient (hospitalization) random intercept added for repeated opportunities.
 
-Not implemented: a Barker-style sensitivity analysis restricted to `ards_eligible == 1` opportunities. This is now straightforward to add, since `ards_eligible` is a genuine (non-constant) covariate rather than a hard inclusion gate (section 7, decision 6); see the todo list.
+Not implemented as a `sensitivity_defs` entry: since ARDS gating is now the toggle `prone_filter$require_ards_eligible` (default `TRUE`; section 7, decision 6) rather than a fixed decision, the Barker-style comparison is to set it `FALSE` and re-run the notebook, not a subset within `sensitivity_defs`.
 
 ## 9. Reconciliation with proning_criteria.md
 
