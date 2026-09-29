@@ -157,7 +157,7 @@ Implemented in `vent_ebp_prone_regression.ipynb`, each refitting the same model 
 4. Providers with ≥ 50 opportunities (raised from 5, since 5 is now below the 20-opportunity primary filter and would otherwise be a no-op: it subsets the already-filtered `prone_data`, not the raw pre-filter data).
 5. Patient (hospitalization) random intercept added for repeated opportunities.
 
-Not implemented as a `sensitivity_defs` entry: since ARDS gating is the toggle `prone_filter$require_ards_eligible` (default `TRUE`; section 7, decision 6) rather than a fixed decision, the Barker-style comparison is to set it `FALSE` and re-run the notebook, not a subset within `sensitivity_defs`. A separate ad hoc section at the end of the notebook (`run_prone_comparison_model`) instead compares `require_ards_eligible` x provider-threshold combinations directly, refitting from a pristine pre-filter snapshot each time.
+Not implemented as a `sensitivity_defs` entry: since ARDS gating is the toggle `prone_filter$require_ards_eligible` (default `TRUE`; section 7, decision 6) rather than a fixed decision, the Barker-style comparison is to set it `FALSE` and re-run the notebook, not a subset within `sensitivity_defs`. Two temporary ad hoc sections at the end of the notebook (`run_prone_comparison_model` for `require_ards_eligible` x provider-threshold; `run_prone_covariate_year_comparison_model` for case-mix covariates x the 2014 floor) were used to compare these directly, refitting from a pristine pre-filter snapshot each time; their findings are now folded into `prone_filter`'s defaults and both sections have been removed from the notebook.
 
 ## 9. Reconciliation with proning_criteria.md
 
