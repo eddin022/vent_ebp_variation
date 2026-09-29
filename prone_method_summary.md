@@ -46,19 +46,18 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 - Age, sex, race (Native Hawaiian/Pacific Islander merged into Other), admission year, van Walraven-weighted Elixhauser score, and hospital where the blood gas occurred (anonymized).
 - ICU type (medical, general, mixed specialty), from the ADT record at *t0*.
 - BMI from the nearest recorded weight and height; LAPS2 for the date of *t0* (up to 1 day back).
-- pH and PCO2 (arterial or venous, latest within 24 h); SpO2:FiO2 ratio (SpO2 within 1 h); PaO2:FiO2 at *t0*.
+- pH and PCO2 (arterial or venous, latest within 24 h); SpO2:FiO2 ratio (SpO2 within 1 h).
 - SARS-CoV-2 positive within 14 days before *t0*.
 - ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists. The wrangler carries it as a covariate for everyone (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, no exclusion); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) uses it to select the primary-analysis population. Set that to `FALSE` to keep it as a descriptive covariate only, as in Barker.
-- Code status: latest record before *t0*, presumed full code if none; "not full" is any other category.
-- Vasopressor exposure: hourly norepinephrine equivalents (Goradia et al. 2021; drugs in mcg/kg/min, vasopressin in units/min), taken from the latest completed hour within 12 h before *t0* and categorized as none, ≤0.1 or >0.1 µg/kg/min. Doses with unrecognized units or outside prespecified ranges were excluded.
 - Time from intubation to *t0*.
+- **Not covariates:** PaO2:FiO2 at *t0* (redundant with the PF<=150 inclusion criterion), code status, and vasopressor exposure were all tried and then permanently removed. Code status was a significant predictor in Barker's own model (OR 0.17, 95% CI 0.06–0.48); vasopressor dose was not. Neither is computed by the wrangler any more.
 
 ## Statistical analysis
 
 - Missing covariates (BMI, LAPS2, pH, PCO2, SF ratio) were imputed with multiple imputation by chained equations (m=5, 5 iterations, seeded). The imputation model included all analytic covariates and the outcome.
 - Analytic sample: admissions from 2014 on and providers with ≥20 opportunities.
 - Mixed-effects logistic regression (lme4, bobyqa optimizer) with a random intercept for provider. The fixed effects are the covariates above. Continuous covariates were rescaled (per decade of age, per 5 kg/m² BMI, per 10 PF/SF units, per 10 mm Hg PCO2, per 0.1 pH, per SD for LAPS2 and Elixhauser).
-- Reference categories: White, female, 2014, medical ICU, no vasopressors, reference hospital.
+- Reference categories: White, female, 2014, medical ICU, reference hospital.
 - Estimates were pooled with Rubin's Rules (mitml, Barnard-Rubin degrees of freedom). Fixed effects are reported as odds ratios with 95% CIs.
 - Provider variation:
   - the median odds ratio (MOR = exp[√(2σ²) × 0.6745])
