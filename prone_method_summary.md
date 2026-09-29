@@ -11,7 +11,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 ## Population
 
 - Adults (≥18 y) in an ICU on invasive mechanical ventilation (IMV), first IMV episode lasting ≥24 h.
-- Eligibility on hypoxemia physiology (see below) plus, by default, `ards_eligible` (an external PROSEVA-style classifier; "not eligible" when no classifier result exists for a hospitalization). The wrangler itself never excludes on ARDS status (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, so the parquet is a superset); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) is what actually applies the ARDS gate for the primary analysis — set it `FALSE` there to match Barker exactly (hypoxemia physiology alone, ARDS status captured only as a covariate), without re-running the wrangler.
+- Eligibility on hypoxemia physiology (see below) plus, by default, `ards_eligible` (an external PROSEVA-style classifier; "not eligible" when no classifier result exists for a hospitalization — only a classifier-confirmed eligible result is `True`). The wrangler itself never excludes on ARDS status (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, so the parquet is a superset); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) is what actually applies the ARDS gate for the primary analysis — set it `FALSE` there to match Barker exactly (hypoxemia physiology alone, ARDS status captured only as a covariate), without re-running the wrangler.
 - Excluded:
   - hospitals outside the study network
   - blood gases at or after the first ECMO record or first tracheostomy record
@@ -48,7 +48,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 - BMI from the nearest recorded weight and height; LAPS2 for the date of *t0* (up to 1 day back).
 - pH and PCO2 (arterial or venous, latest within 24 h); SpO2:FiO2 ratio (SpO2 within 1 h).
 - SARS-CoV-2 positive within 14 days before *t0*.
-- ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists. The wrangler carries it as a covariate for everyone (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, no exclusion); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) uses it to select the primary-analysis population. Set that to `FALSE` to keep it as a descriptive covariate only, as in Barker.
+- ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists — only a classifier-confirmed eligible result is `True`. The wrangler carries it as a covariate for everyone (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, no exclusion); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) uses it to select the primary-analysis population. Set that to `FALSE` to keep it as a descriptive covariate only, as in Barker.
 - Time from intubation to *t0*.
 - **Not covariates:** PaO2:FiO2 at *t0* (redundant with the PF<=150 inclusion criterion), code status, and vasopressor exposure were all tried and then permanently removed. Code status was a significant predictor in Barker's own model (OR 0.17, 95% CI 0.06–0.48); vasopressor dose was not. Neither is computed by the wrangler any more.
 
