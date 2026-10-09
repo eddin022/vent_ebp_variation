@@ -1,3 +1,5 @@
+> **Superseded.** Earlier window-based draft kept for history. The current design (event-triggered opportunities, fixed 24 h clock, as-of-trigger covariates) is in [proning_methods.md](proning_methods.md); see its section 9 ("Reconciliation"). Do not implement from this file.
+
 # Vent EBP Provider-Attribution Criteria — Proning Credit
 
 ## Structure

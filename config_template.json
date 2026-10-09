@@ -2,7 +2,7 @@
   "paths": {
     "clif": "/path/to/your/clif/parquet/tables",
     "raw": "/path/to/intermediate_outputs",
-    "hourly_parquet_dir": "/path/to/directory/containing/clif_hourly_resp_support.parquet"
+    "db": "/path/to/directory/containing/clif_hourly_resp_support.parquet"
   },
   "R_timezone": "America/Chicago",
   "rscript_path": "RSCRIPT_PATH",
@@ -29,6 +29,7 @@
   },
   "data": {
     "file": "intermediate_outputs/LPV_final_data.parquet",
-    "prone_file": "intermediate_outputs/prone_opportunities.parquet"
+    "prone_file": "intermediate_outputs/prone_opportunities.parquet",
+    "prone_ards_sensitivity_file": "intermediate_outputs/prone_opportunities_ards_sensitivity.parquet"
   }
 }

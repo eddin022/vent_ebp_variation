@@ -1,6 +1,6 @@
 # Prone positioning provider variation: methods summary
 
-Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_ebp_prone_regression.ipynb`). Adapted from Barker et al., CHEST Crit Care 2025. Bracketed items are placeholders.
+Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_ebp_prone_regression.ipynb`). Adapted from Barker et al., CHEST Crit Care 2025;3(3):100158 (benchmark numbers and differences: `proning_methods.md` section 12). Bracketed items are placeholders.
 
 ## Study design and data
 
@@ -11,7 +11,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 ## Population
 
 - Adults (≥18 y) in an ICU on invasive mechanical ventilation (IMV), first IMV episode lasting ≥24 h.
-- Eligibility on hypoxemia physiology (see below) plus, by default, `ards_eligible` (an external PROSEVA-style classifier; "not eligible" when no classifier result exists for a hospitalization — only a classifier-confirmed eligible result is `True`). The wrangler itself never excludes on ARDS status (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, so the parquet is a superset); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) is what actually applies the ARDS gate for the primary analysis — set it `FALSE` there to match Barker exactly (hypoxemia physiology alone, ARDS status captured only as a covariate), without re-running the wrangler.
+- Eligibility on hypoxemia physiology alone (see below), as in Barker. ARDS status is a marker, not an exclusion: `ards_eligible` (an external PROSEVA-style classifier; "not eligible" when no classifier result exists for a hospitalization — only a classifier-confirmed eligible result is `True`) and the classifier's enrollment time `t_enrollment` (UTC in the classifier output, converted to local time) are carried on every opportunity, and every hospitalization stays in the primary analysis. The ARDS-classifier population (`ards_eligible == 1`, with the 24 h opportunity chain re-sequenced from `t_enrollment`, so only blood gases at or after enrollment can trigger) is a sensitivity analysis.
 - Excluded:
   - hospitals outside the study network
   - blood gases at or after the first ECMO record or first tracheostomy record
@@ -33,7 +33,7 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
   - A patient's successive opportunities can therefore be attributed to different attendings.
 - Credit within an opportunity is not reassigned. If the attending changes during the 24 h window, a prone episode still counts for the attending who held that opportunity, even if it starts after the handoff. The incoming attending is credited only for an opportunity that begins on their own watch.
 - An opportunity with no provider record for its hour is dropped. This happens after the sequence is built, so its 24 h clock still decides when the next opportunity can start.
-- Providers with ≥20 opportunities are retained for modeling (raised from 3).
+- Providers with ≥10 opportunities are retained for modeling (`PRONE_MIN_OPPORTUNITIES` / `prone_filter$min_provider_opportunities`; raised from 3, then 20/25, then lowered to 10).
 
 ## Outcome
 
@@ -48,14 +48,14 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
 - BMI from the nearest recorded weight and height; LAPS2 for the date of *t0* (up to 1 day back).
 - pH and PCO2 (arterial or venous, latest within 24 h); SpO2:FiO2 ratio (SpO2 within 1 h).
 - SARS-CoV-2 positive within 14 days before *t0*.
-- ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists — only a classifier-confirmed eligible result is `True`. The wrangler carries it as a covariate for everyone (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, no exclusion); the regression notebook's `prone_filter$require_ards_eligible` (default `TRUE`) uses it to select the primary-analysis population. Set that to `FALSE` to keep it as a descriptive covariate only, as in Barker.
+- ARDS/persistent-hypoxemia classification (`ards_eligible`), from an external PROSEVA-style rule applied to the hospitalization; defaults to "not eligible" when no classifier result exists — only a classifier-confirmed eligible result is `True`. The wrangler carries it with `t_enrollment` and `on_or_after_enrollment` for everyone (`PRONE_REQUIRE_ARDS_ELIGIBLE` defaults `False`, no exclusion); the ARDS sensitivity opportunities are built from them in the wrangler (separate parquet) and fitted in the regression notebook. `prone_filter$require_ards_eligible` (default `FALSE`) would gate the primary analysis instead.
 - Time from intubation to *t0*.
 - **Not covariates:** PaO2:FiO2 at *t0* (redundant with the PF<=150 inclusion criterion), code status, and vasopressor exposure were all tried and then permanently removed. Code status was a significant predictor in Barker's own model (OR 0.17, 95% CI 0.06–0.48); vasopressor dose was not. Neither is computed by the wrangler any more.
 
 ## Statistical analysis
 
 - Missing covariates (BMI, LAPS2, pH, PCO2, SF ratio) were imputed with multiple imputation by chained equations (m=5, 5 iterations, seeded). The imputation model included all analytic covariates and the outcome.
-- Analytic sample: admissions from 2014 on and providers with ≥20 opportunities.
+- Analytic sample: admissions from 2014 on and providers with ≥10 opportunities.
 - Mixed-effects logistic regression (lme4, bobyqa optimizer) with a random intercept for provider. The fixed effects are the covariates above. Continuous covariates were rescaled (per decade of age, per 5 kg/m² BMI, per 10 PF/SF units, per 10 mm Hg PCO2, per 0.1 pH, per SD for LAPS2 and Elixhauser).
 - Reference categories: White, female, 2014, medical ICU, reference hospital.
 - Estimates were pooled with Rubin's Rules (mitml, Barnard-Rubin degrees of freedom). Fixed effects are reported as odds ratios with 95% CIs.
@@ -68,9 +68,10 @@ Summary of what the code currently does (`vent_ebp_prone_wrangler.ipynb`, `vent_
   - complete 24 h windows only
   - first opportunity per hospitalization
   - opportunities within 72 h of intubation
-  - providers with ≥50 opportunities
+  - providers with ≥50 opportunities (stricter than the 10-opportunity primary filter)
+  - ARDS-classifier eligible (`ards_eligible == 1`), opportunity chain re-sequenced from `t_enrollment`
   - an added hospitalization random intercept
-- Table 1 describes the analytic sample of the regression (admissions from 2014 on, providers with ≥20 opportunities) and is stratified by in-hospital mortality (death on or before the discharge date, or discharge category "Expired"). It uses medians (IQR) and counts (%). P values come from the Wilcoxon rank-sum test and the χ² test, with Fisher exact or a Monte Carlo permutation test for sparse cells. They treat opportunities as independent.
+- Table 1 describes the analytic sample of the regression (admissions from 2014 on, providers with ≥10 opportunities) and is stratified by in-hospital mortality (death on or before the discharge date, or discharge category "Expired"). It uses medians (IQR) and counts (%). P values come from the Wilcoxon rank-sum test and the χ² test, with Fisher exact or a Monte Carlo permutation test for sparse cells. They treat opportunities as independent.
 - Software: Python 3 (pandas, DuckDB, SciPy) and R 4.3 (lme4, mice, mitml).
 
 ## Reminder
