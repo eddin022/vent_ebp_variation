@@ -19,6 +19,10 @@ Run each notebook top to bottom. Step 1 calls external R scripts (`laps2_wrangle
 2. Python: `uv sync` (see `pyproject.toml`). R: `Rscript setup.R` (packages in `r_requirements.yaml`).
 3. `config.json`, patient data, parquet/csv/duckdb files and `output*/` are gitignored; only aggregate results leave the site.
 
+## Aggregate diagnostics for the daily EBPs
+
+Troubleshooting files with no patient-level data (counts, rates, quantiles; counts of 1-9 shown as `<10`). They are written to `output_to_box/ebp_diagnostics/` by the last cells of `vent_ebp_wrangler.ipynb` (`ebp_diagnostics.py`) and by the cell before the final report in `vent_ebp_regressions.ipynb` (`ebp_model_diagnostics.R`). Each writer refuses to save a file that fails its own safety scan; `README.txt` in the output folder lists the files. Review the folder before sending it.
+
 ## Documentation
 
 - `proning_methods.md`: design and plan for the prone pipeline; `prone_method_summary.md`: methods text as currently implemented.

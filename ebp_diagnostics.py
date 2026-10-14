@@ -1,0 +1,679 @@
+"""Aggregate-only diagnostics for the daily (patient-day) EBP datasets.
+
+Purpose: let a site share enough about the wrangled data to test, troubleshoot and sanity-check the SBT, SUP,
+glucose, prone (day-level) and paralytic logic WITHOUT sharing patient-level data.
+
+Privacy rules enforced here (see PRIVACY below):
+  * Output is counts, rates and quantiles only. No identifiers, no dates/timestamps, no row-level data,
+    no minimum or maximum values, no provider-level rows.
+  * Any count between 1 and MIN_CELL - 1 is replaced by "<MIN_CELL". Counts that would let a suppressed count be
+    recovered by subtraction (the next smallest stratum, the other side of a partition, the neighbouring step of a
+    flowchart) are replaced by "suppressed". Rates are blanked whenever any count in their row is suppressed.
+  * Quantiles are only reported for groups with at least MIN_N_QUANTILES values (MIN_PROVIDERS_QUANTILES
+    providers for provider-level distributions), and only at the 10th/25th/50th/75th/90th percentile.
+  * Before anything is written, every output frame is checked for forbidden column names and for unsuppressed
+    small counts; the write is refused if either is found.
+
+Typical use from vent_ebp_wrangler.ipynb:
+
+    import ebp_diagnostics as ebpd
+    ebpd.snapshot(data, '01_before_exclusions')      # repeat after each exclusion step
+    ...
+    ebpd.write_all(data, f'{output_box_path}/ebp_diagnostics', con=con, constants=..., timezone=timezone)
+"""
+import datetime as _dt
+import os
+import platform
+
+import numpy as np
+import pandas as pd
+
+# ----------------------------------------------------------------------------------------------------------------
+# Settings
+# ----------------------------------------------------------------------------------------------------------------
+MIN_CELL = 10                 # CLIF consortium rule: counts of 1-9 are never shown
+MIN_N_QUANTILES = 50          # values required before quantiles of a patient-day variable are reported
+MIN_PROVIDERS_QUANTILES = 20  # providers required before provider-level quantiles are reported
+QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
+
+# Mirrors the model filters in vent_ebp_regressions.ipynb so the funnel predicts the model sample sizes.
+# Keep in sync with min_provider_days / min_admit_year there.
+MIN_PROVIDER_DAYS = 10
+PRONE_MIN_ADMIT_YEAR = 2014
+PRONE_PF_MAX = 150            # PF < 150 (strict, as in the day-level prone filter)
+PRONE_FIO2_MIN = 0.6
+PRONE_PEEP_MIN = 5
+
+HOSP_KEY = 'hospitalizations_joined_id'
+DATE_KEY = 'date'
+PROVIDER_KEY = 'prov_npi_shifted'
+
+# Column names that must never appear in an output file.
+FORBIDDEN_OUTPUT_COLUMNS = {
+    'hospitalizations_joined_id', 'hospitalization_id', 'mdm_link_id', 'patient_id', 'prov_npi_shifted',
+    'prov_name_shifted', 'prov_spec_shifted', 'date', 'recorded_date', 'recorded_dttm', 'admission_dttm',
+    'discharge_dttm', 'death_dttm', 'death_date', 'birth_date', 't_enrollment', 'enrollment_date',
+    'intubation_dttm', 'lab_collect_dttm', 'admin_dttm',
+}
+
+# Plausibility bounds used only to COUNT out-of-range values (nothing is excluded or modified).
+# Overridden for glucose by the constants passed to write_all().
+PLAUSIBLE = {
+    'age': (18, 110), 'bmi': (10, 80), 'bmi_calc': (10, 80), 'ph': (6.5, 8.0), 'pco2': (5, 200),
+    'sf_ratio': (0, 500), 'pf_ratio_paired_min': (0, 800), 'vent_peep_max': (0, 40), 'vent_fio2_max': (0.21, 1.0),
+    'vent_fio2_min': (0.21, 1.0), 'spo2_min': (50, 100), 'glucose_twa': (0, 2000), 'glucose_covered_hours': (0, 25),
+    'glucose_n_readings': (0, 500), 'ibw': (30, 120),
+}
+
+CONTINUOUS_COLUMNS = [
+    'age', 'bmi', 'bmi_calc', 'elix_vw', 'laps2', 'ph', 'pco2', 'sf_ratio', 'pf_ratio_paired_min', 'vent_peep_max',
+    'vent_peep_min', 'vent_fio2_max', 'vent_fio2_min', 'spo2_min', 'daily_hours_on_vent', 'glucose_twa',
+    'glucose_covered_hours', 'glucose_n_readings', 'vent_episode_duration_hours', 'ibw',
+]
+MISSINGNESS_COLUMNS = CONTINUOUS_COLUMNS + [
+    'sex_category', 'race_category', 'hospital_id', 'icu_type', PROVIDER_KEY, 'tracheostomy', 'ecmo',
+]
+
+# Views produced by the wrangler's DuckDB section: name -> {flag label: SQL boolean expression over the view}
+VIEW_FLAGS = {
+    'sbt': {'sbt_eligible': 'sbt_eligible', 'sbt_performed': 'sbt_performed'},
+    'sup': {'sup': 'sup'},
+    'hypoglycemia': {'hypoglycemia': 'hypoglycemia'},
+    'hyperglycemia': {'hyperglycemia': 'hyperglycemia', 'glucose_measured_day': 'glucose_n_readings >= 1'},
+    'paralytic_meds': {'paralytic_meds': 'paralytic_meds'},
+    'prone': {'prone_position': 'prone_position'},
+}
+
+_SNAPSHOTS = []
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Suppression helpers
+# ----------------------------------------------------------------------------------------------------------------
+def _small(n):
+    return 0 < n < MIN_CELL
+
+
+def _count(n):
+    """Count for output: the integer, or '<10' when it is between 1 and 9."""
+    n = int(n)
+    return f'<{MIN_CELL}' if _small(n) else n
+
+
+def _pct(num, den, digits=2):
+    """Percent, or None when the denominator, numerator or complement is a suppressed count."""
+    num, den = int(num), int(den)
+    if den < MIN_CELL or _small(num) or _small(den - num):
+        return None
+    return round(100.0 * num / den, digits)
+
+
+def _quantiles(values, prefix, min_n):
+    s = pd.to_numeric(pd.Series(values), errors='coerce').dropna()
+    out = {}
+    for q in QUANTILES:
+        key = f'{prefix}p{int(round(q * 100)):02d}'
+        out[key] = round(float(s.quantile(q)), 4) if len(s) >= min_n else None
+    return out
+
+
+def _complementary(raw, group_cols, count_cols, complementary=True):
+    """Returns (primary, derived) boolean frames. primary = counts of 1..MIN_CELL-1. derived = cells that must also be
+    hidden: in each group where exactly one cell of a column is primary-suppressed, the smallest remaining positive
+    cell (so the small one cannot be recovered by subtraction from a total shown elsewhere)."""
+    primary = pd.DataFrame(False, index=raw.index, columns=count_cols)
+    derived = pd.DataFrame(False, index=raw.index, columns=count_cols)
+    for c in count_cols:
+        primary[c] = raw[c].apply(lambda v: _small(int(v)))
+    if complementary:
+        groups = raw.groupby(group_cols, sort=False).groups if group_cols else {None: raw.index}
+        for _, idx in groups.items():
+            for c in count_cols:
+                p = primary.loc[idx, c]
+                if p.sum() == 1:
+                    rest = raw.loc[idx, c][~p & (raw.loc[idx, c] > 0)]
+                    if len(rest):
+                        derived.loc[rest.idxmin(), c] = True
+    return primary, derived
+
+
+def _render_counts(raw, group_cols, count_cols, complementary=True):
+    """Replace count columns by suppressed values. Returns (frame, row_masked) where row_masked flags rows that have
+    any suppressed count (their rates must be blanked)."""
+    primary, derived = _complementary(raw, group_cols, count_cols, complementary)
+    out = raw.copy()
+    for c in count_cols:
+        # object dtype on purpose: a column with no suppressed cell must still be able to take a string later
+        out[c] = pd.Series([f'<{MIN_CELL}' if p else ('suppressed' if d else int(v))
+                            for v, p, d in zip(raw[c], primary[c], derived[c])], index=raw.index, dtype=object)
+    return out, (primary | derived).any(axis=1)
+
+
+def _blank_if(values, row_masked):
+    return [None if m else v for v, m in zip(values, row_masked)]
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# EBP definitions (patient-day level; mirrors the model filters in vent_ebp_regressions.ipynb)
+# ----------------------------------------------------------------------------------------------------------------
+def _bool(s):
+    # nullable-boolean cast first: avoids the object-dtype fillna downcasting warning and handles None/NaN/0/1
+    return s.astype('boolean').fillna(False).astype(bool)
+
+
+def _num(df, col):
+    return pd.to_numeric(df[col], errors='coerce')
+
+
+def ebp_definitions(df):
+    """Returns (defs, skipped). defs[key] = dict(label, gate, flag, modeled, modeled_name, flag_is_adverse).
+    gate    = the population the regression models (days where the practice applies / was measurable)
+    flag    = the column as stored in the wrangler output
+    modeled = the adherent-coded outcome the regression uses (TRUE = adherent)"""
+    defs, skipped = {}, {}
+
+    def add(key, label, needs, build):
+        missing = [c for c in needs if c not in df.columns]
+        if missing:
+            skipped[key] = missing
+            return
+        d = dict(label=label, **build())
+        d.setdefault('provider_mask', d['gate'])
+        defs[key] = d
+
+    def sbt():
+        flag = _bool(df['sbt_performed'])
+        return dict(gate=_bool(df['sbt_eligible']), flag=flag, modeled=flag, modeled_name='sbt_performed',
+                    flag_is_adverse=False)
+
+    def sup():
+        flag = _bool(df['sup'])
+        return dict(gate=_bool(df['vent_episode_duration_48hr_min']), flag=flag, modeled=flag,
+                    modeled_name='sup', flag_is_adverse=False)
+
+    def glucose(flag_col, modeled_name):
+        def build():
+            flag = _bool(df[flag_col])
+            gate = _num(df, 'glucose_n_readings') >= 1
+            return dict(gate=gate.fillna(False), flag=flag, modeled=~flag, modeled_name=modeled_name,
+                        flag_is_adverse=True)
+        return build
+
+    def prone():
+        flag = _bool(df['prone_position'])
+        phys = ((_num(df, 'pf_ratio_paired_min') < PRONE_PF_MAX) & (_num(df, 'vent_fio2_max') >= PRONE_FIO2_MIN)
+                & (_num(df, 'vent_peep_max') >= PRONE_PEEP_MIN))
+        gate = phys
+        if 'admit_year' in df.columns:
+            gate = phys & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
+        # vent_ebp_regressions.ipynb counts a provider's eligible days BEFORE applying the admit-year floor, so the
+        # provider-volume filter is evaluated on the physiology-only mask and the year floor is applied afterwards.
+        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_position',
+                    flag_is_adverse=False, provider_mask=phys.fillna(False))
+
+    def paralytic():
+        flag = _bool(df['paralytic_meds'])
+        return dict(gate=pd.Series(True, index=df.index), flag=flag, modeled=flag, modeled_name='paralytic_meds',
+                    flag_is_adverse=False)
+
+    add('sbt', 'SBT (gate: sbt_eligible)', ['sbt_eligible', 'sbt_performed'], sbt)
+    add('sup', 'SUP (gate: vent episode >= 48 h)', ['sup', 'vent_episode_duration_48hr_min'], sup)
+    add('hypoglycemia', 'Hypoglycemia avoidance (gate: >= 1 glucose reading that day)',
+        ['hypoglycemia', 'glucose_n_readings'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
+    add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading that day)',
+        ['hyperglycemia', 'glucose_n_readings'], glucose('hyperglycemia', 'hyperglycemia_avoided'))
+    add('prone_day', f'Prone, day-level (gate: PF<{PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}, '
+                     f'admit year>={PRONE_MIN_ADMIT_YEAR})',
+        ['prone_position', 'pf_ratio_paired_min', 'vent_fio2_max', 'vent_peep_max'], prone)
+    add('paralytic', 'Paralytic use (all days; no model yet)', ['paralytic_meds'], paralytic)
+    return defs, skipped
+
+
+_USED_COLUMNS = set([HOSP_KEY, DATE_KEY, PROVIDER_KEY, 'mdm_link_id', 'hospital_id', 'admit_year', 'icu_type',
+                     'sbt_eligible', 'sbt_performed', 'sup', 'vent_episode_duration_48hr_min',
+                     'vent_episode_duration_hours', 'hypoglycemia', 'hyperglycemia', 'glucose_n_readings',
+                     'glucose_twa', 'glucose_covered_hours', 'prone_position', 'paralytic_meds', 'pf_ratio_paired_min',
+                     'vent_fio2_max', 'vent_peep_max']) | set(CONTINUOUS_COLUMNS) | set(MISSINGNESS_COLUMNS)
+
+
+def _prep(df):
+    """Only the columns this module reads, with a clean RangeIndex (a duplicated index would misalign the boolean
+    masks). Returns a copy of that subset; the caller's data frame is not modified."""
+    cols = [c for c in df.columns if c in _USED_COLUMNS]
+    return df.loc[:, cols].reset_index(drop=True)
+
+
+def _calendar_year(df):
+    return pd.to_datetime(df[DATE_KEY], errors='coerce').dt.year.astype('Int64')
+
+
+def _nunique(df, mask, col):
+    return int(df.loc[mask, col].nunique()) if col in df.columns else 0
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Tables
+# ----------------------------------------------------------------------------------------------------------------
+def table_overview(df):
+    rows = []
+    n_days = len(df)
+    per_hosp = df.groupby(HOSP_KEY).size() if HOSP_KEY in df.columns else pd.Series(dtype=int)
+    per_prov = df.groupby(PROVIDER_KEY).size() if PROVIDER_KEY in df.columns else pd.Series(dtype=int)
+    year = _calendar_year(df) if DATE_KEY in df.columns else pd.Series(dtype=float)
+
+    def row(metric, value, note=''):
+        rows.append({'metric': metric, 'value': value, 'note': note})
+
+    row('n_patient_days', _count(n_days))
+    row('n_hospitalizations', _count(per_hosp.size))
+    row('n_providers', _count(per_prov.size))
+    if 'mdm_link_id' in df.columns:
+        row('n_patients', _count(df['mdm_link_id'].nunique()))
+    if 'hospital_id' in df.columns:
+        row('n_hospitals', _count(df['hospital_id'].nunique()))
+    if year.notna().any():
+        row('calendar_year_range', f'{int(year.min())}-{int(year.max())}', 'earliest and latest year only')
+    for k, v in _quantiles(per_hosp.values, 'days_per_hospitalization_', MIN_N_QUANTILES).items():
+        row(k, v)
+    for k, v in _quantiles(per_prov.values, 'days_per_provider_', MIN_PROVIDERS_QUANTILES).items():
+        row(k, v)
+    return pd.DataFrame(rows)
+
+
+def table_funnel(df, defs):
+    raw = []
+    for key, d in defs.items():
+        gate, flag, modeled = d['gate'], d['flag'], d['modeled']
+        pmask = d['provider_mask']
+        per_prov = df[pmask].groupby(PROVIDER_KEY).size() if PROVIDER_KEY in df.columns else pd.Series(dtype=int)
+        keep_prov = set(per_prov[per_prov >= MIN_PROVIDER_DAYS].index)
+        in_keep = gate & df[PROVIDER_KEY].isin(keep_prov) if PROVIDER_KEY in df.columns else gate
+        steps = [
+            ('1_all_days', pd.Series(True, index=df.index)),
+            ('2_gate_days', gate),
+            (f'3_gate_days_providers_ge_{MIN_PROVIDER_DAYS}_gate_days', in_keep),
+        ]
+        for step, m in steps:
+            raw.append(dict(
+                ebp=key, step=step, n_days=int(m.sum()), n_hospitalizations=_nunique(df, m, HOSP_KEY),
+                n_providers=_nunique(df, m, PROVIDER_KEY), n_flag_true=int((flag & m).sum()),
+                n_modeled_outcome_true=int((modeled & m).sum()),
+            ))
+        # flag outside the gate: should be 0 for sbt_performed (checked in integrity file); informative for the rest
+        m = ~gate
+        raw.append(dict(ebp=key, step='4_outside_gate_days', n_days=int(m.sum()),
+                        n_hospitalizations=_nunique(df, m, HOSP_KEY), n_providers=_nunique(df, m, PROVIDER_KEY),
+                        n_flag_true=int((flag & m).sum()), n_modeled_outcome_true=int((modeled & m).sum())))
+    if not raw:
+        return pd.DataFrame()
+    raw = pd.DataFrame(raw)
+    counts = ['n_days', 'n_hospitalizations', 'n_providers', 'n_flag_true', 'n_modeled_outcome_true']
+    out, masked = _render_counts(raw, ['ebp'], counts, complementary=False)
+    # all_days = gate + outside_gate (a partition) and gate_providers_ge_min is nested in gate: if either part is small
+    # the shown total would reveal it, so hide both parts / the nested step.
+    hide = pd.Series(False, index=raw.index)
+    for key in raw['ebp'].unique():
+        sel = raw['ebp'] == key
+        r = {st: raw[sel & raw['step'].str.startswith(st)].iloc[0] for st in ('1_', '2_', '3_', '4_')}
+        for c in ('n_days', 'n_flag_true', 'n_modeled_outcome_true'):          # true partitions of all_days
+            if _small(int(r['2_'][c])) or _small(int(r['4_'][c])):
+                hide[r['2_'].name] = hide[r['4_'].name] = True
+        for c in ('n_days', 'n_hospitalizations', 'n_providers', 'n_flag_true', 'n_modeled_outcome_true'):
+            if _small(int(r['2_'][c]) - int(r['3_'][c])):                         # step 3 is nested in step 2
+                hide[r['3_'].name] = True
+    for c in counts:
+        out.loc[hide & ~out[c].astype(str).str.startswith('<'), c] = 'suppressed'
+    masked = masked | hide
+    out['flag_pct_of_days'] = _blank_if([_pct(f, n) for f, n in zip(raw['n_flag_true'], raw['n_days'])], masked)
+    out['modeled_outcome_pct_of_days'] = _blank_if(
+        [_pct(f, n) for f, n in zip(raw['n_modeled_outcome_true'], raw['n_days'])], masked)
+    out['modeled_outcome'] = out['ebp'].map({k: d['modeled_name'] for k, d in defs.items()})
+    return out
+
+
+def table_strata(df, defs):
+    strata = {}
+    if DATE_KEY in df.columns:
+        strata['calendar_year'] = _calendar_year(df)
+    if 'hospital_id' in df.columns:
+        strata['hospital_id'] = df['hospital_id']
+    raw = []
+    for key, d in defs.items():
+        gate = d['gate']
+        for var, s in strata.items():
+            sub = pd.DataFrame({'s': s[gate], 'flag': d['flag'][gate], 'mod': d['modeled'][gate]})
+            sub = sub.dropna(subset=['s'])
+            for val, g in sub.groupby('s'):
+                raw.append(dict(ebp=key, stratum_var=var, stratum=str(val), n_gate_days=len(g),
+                                n_flag_true=int(g['flag'].sum()), n_modeled_outcome_true=int(g['mod'].sum())))
+    if not raw:
+        return pd.DataFrame()
+    raw = pd.DataFrame(raw)
+    counts = ['n_gate_days', 'n_flag_true', 'n_modeled_outcome_true']
+    out, masked = _render_counts(raw, ['ebp', 'stratum_var'], counts)
+    out['flag_pct'] = _blank_if([_pct(f, n) for f, n in zip(raw['n_flag_true'], raw['n_gate_days'])], masked)
+    out['modeled_outcome_pct'] = _blank_if(
+        [_pct(f, n) for f, n in zip(raw['n_modeled_outcome_true'], raw['n_gate_days'])], masked)
+    return out
+
+
+def table_provider_distribution(df, defs):
+    """Distribution ACROSS providers (no provider-level rows)."""
+    raw_rows, extra = [], []
+    if PROVIDER_KEY not in df.columns:
+        return pd.DataFrame()
+    for key, d in defs.items():
+        gate, pmask = d['gate'], d['provider_mask']
+        vol = df.loc[pmask, PROVIDER_KEY].value_counts()                  # days used for the provider-volume filter
+        keep = set(vol[vol >= MIN_PROVIDER_DAYS].index)
+        sub = pd.DataFrame({'p': df.loc[gate, PROVIDER_KEY], 'm': d['modeled'][gate].astype(float)})
+        per_all = sub.groupby('p')['m'].agg(['size', 'mean'])
+        per = per_all                                                     # every provider with >= 1 gate day
+        ge = per_all[per_all.index.isin(keep)]                            # kept by the model's volume filter
+        lt = per_all[~per_all.index.isin(keep)]
+        raw_rows.append(dict(
+            ebp=key, n_providers_with_gate_days=len(per), n_providers_ge_min_days=len(ge),
+            n_providers_lt_min_days=len(lt), n_gate_days_in_lt_min_providers=int(lt['size'].sum()),
+            n_ge_min_providers_with_zero_modeled_outcome=int((ge['mean'] == 0).sum()),
+            n_ge_min_providers_with_all_modeled_outcome=int((ge['mean'] == 1).sum()),
+        ))
+        q = {}
+        q.update(_quantiles(per['size'].values, 'gate_days_per_provider_', MIN_PROVIDERS_QUANTILES))
+        q.update(_quantiles(100 * ge['mean'].values, 'modeled_outcome_pct_per_provider_ge_min_',
+                            MIN_PROVIDERS_QUANTILES))
+        extra.append(q)
+    raw = pd.DataFrame(raw_rows)
+    counts = [c for c in raw.columns if c.startswith('n_')]
+    out, _ = _render_counts(raw, [], counts, complementary=False)
+    # providers_with_gate_days = ge_min + lt_min: if one part is small the total would reveal it
+    for i in raw.index:
+        if _small(int(raw.loc[i, 'n_providers_lt_min_days'])) or _small(int(raw.loc[i, 'n_providers_ge_min_days'])):
+            for c in ('n_providers_ge_min_days', 'n_providers_lt_min_days'):
+                if not str(out.loc[i, c]).startswith('<'):
+                    out.loc[i, c] = 'suppressed'
+    out = pd.concat([out, pd.DataFrame(extra)], axis=1)
+    out['min_provider_days_threshold'] = MIN_PROVIDER_DAYS
+    out['modeled_outcome'] = out['ebp'].map({k: d['modeled_name'] for k, d in defs.items()})
+    return out
+
+
+def _populations(df, defs):
+    pops = {'all_days': pd.Series(True, index=df.index)}
+    for key, d in defs.items():
+        if key != 'paralytic':
+            pops[f'{key}_gate_days'] = d['gate']
+    return pops
+
+
+def table_continuous(df, defs, plausible):
+    raw, qs = [], []
+    for pop, m in _populations(df, defs).items():
+        sub = df[m]
+        for col in CONTINUOUS_COLUMNS:
+            if col not in df.columns:
+                continue
+            s = pd.to_numeric(sub[col], errors='coerce')
+            lo, hi = plausible.get(col, (None, None))
+            below = int((s < lo).sum()) if lo is not None else 0
+            above = int((s > hi).sum()) if hi is not None else 0
+            raw.append(dict(population=pop, variable=col, n_days=len(sub), n_nonmissing=int(s.notna().sum()),
+                            n_below_plausible=below, n_above_plausible=above,
+                            plausible_low=lo, plausible_high=hi))
+            qs.append(_quantiles(s, '', MIN_N_QUANTILES))
+    if not raw:
+        return pd.DataFrame()
+    raw = pd.DataFrame(raw)
+    counts = ['n_days', 'n_nonmissing', 'n_below_plausible', 'n_above_plausible']
+    out, masked = _render_counts(raw, [], counts, complementary=False)
+    out['pct_nonmissing'] = _blank_if([_pct(a, b) for a, b in zip(raw['n_nonmissing'], raw['n_days'])], masked)
+    qdf = pd.DataFrame(qs).rename(columns=lambda c: f'q{c[1:]}' if c.startswith('p') else c)
+    return pd.concat([out, qdf], axis=1)
+
+
+def table_missingness(df, defs):
+    raw = []
+    for pop, m in _populations(df, defs).items():
+        sub = df[m]
+        for col in MISSINGNESS_COLUMNS:
+            if col in df.columns:
+                raw.append(dict(population=pop, variable=col, n_days=len(sub), n_missing=int(sub[col].isna().sum())))
+    if not raw:
+        return pd.DataFrame()
+    raw = pd.DataFrame(raw)
+    out, masked = _render_counts(raw, [], ['n_days', 'n_missing'], complementary=False)
+    out['pct_missing'] = _blank_if([_pct(a, b) for a, b in zip(raw['n_missing'], raw['n_days'])], masked)
+    return out
+
+
+def table_integrity(df, constants):
+    """Logical consistency checks on the final daily table. n_violations is suppressed when 1-9; status is exact."""
+    glu_min = constants.get('GLUCOSE_VALID_MIN_MGDL', PLAUSIBLE['glucose_twa'][0])
+    glu_max = constants.get('GLUCOSE_VALID_MAX_MGDL', PLAUSIBLE['glucose_twa'][1])
+    hyper_thr = constants.get('HYPERGLYCEMIA_THRESHOLD_MGDL', 180)
+    results = []
+
+    def check(name, description, needs, violation):
+        missing = [c for c in needs if c not in df.columns]
+        if missing:
+            results.append(dict(check=name, description=description, status='SKIPPED',
+                                n_violations=None, note='missing columns: ' + ', '.join(missing)))
+            return
+        n = int(violation().sum())
+        results.append(dict(check=name, description=description, status='PASS' if n == 0 else 'FAIL',
+                            n_violations=_count(n), note=''))
+
+    check('key_unique', 'one row per (hospitalization, date)', [HOSP_KEY, DATE_KEY],
+          lambda: df.duplicated(subset=[HOSP_KEY, DATE_KEY]))
+    check('date_present', 'date is not null', [DATE_KEY], lambda: df[DATE_KEY].isna())
+    check('provider_present', 'attending is not null', [PROVIDER_KEY], lambda: df[PROVIDER_KEY].isna())
+    check('sbt_flags_not_null', 'sbt_eligible / sbt_performed have no nulls', ['sbt_eligible', 'sbt_performed'],
+          lambda: df['sbt_eligible'].isna() | df['sbt_performed'].isna())
+    check('sbt_performed_implies_eligible', 'sbt_performed is TRUE only on sbt_eligible days',
+          ['sbt_eligible', 'sbt_performed'], lambda: _bool(df['sbt_performed']) & ~_bool(df['sbt_eligible']))
+    check('hypoglycemia_has_reading', 'hypoglycemia TRUE only on days with >= 1 glucose reading '
+          '(violation suggests the date/time-zone differs between the hypoglycemia and hyperglycemia views)',
+          ['hypoglycemia', 'glucose_n_readings'],
+          lambda: _bool(df['hypoglycemia']) & ~(_num(df, 'glucose_n_readings') >= 1))
+    check('hyperglycemia_matches_twa', f'hyperglycemia TRUE exactly when glucose_twa > {hyper_thr}',
+          ['hyperglycemia', 'glucose_twa'],
+          lambda: _bool(df['hyperglycemia']) != (_num(df, 'glucose_twa') > hyper_thr))
+    check('glucose_twa_in_valid_range', f'glucose_twa within {glu_min}-{glu_max} mg/dL', ['glucose_twa'],
+          lambda: (_num(df, 'glucose_twa') < glu_min) | (_num(df, 'glucose_twa') > glu_max))
+    check('glucose_covered_hours_le_25', 'glucose_covered_hours <= 25 (a DST day has 25 h)',
+          ['glucose_covered_hours'], lambda: _num(df, 'glucose_covered_hours') > 25)
+    check('glucose_n_readings_nonnegative', 'glucose_n_readings >= 0', ['glucose_n_readings'],
+          lambda: _num(df, 'glucose_n_readings') < 0)
+    check('vent48_flag_matches_duration', 'vent_episode_duration_48hr_min equals duration >= 48 h',
+          ['vent_episode_duration_48hr_min', 'vent_episode_duration_hours'],
+          lambda: _bool(df['vent_episode_duration_48hr_min']) != (_num(df, 'vent_episode_duration_hours') >= 48))
+    check('fio2_is_fraction', 'vent_fio2_max <= 1 (a value above 1 suggests FiO2 stored as a percent)',
+          ['vent_fio2_max'], lambda: _num(df, 'vent_fio2_max') > 1.0)
+    check('ph_plausible', 'pH between 6.5 and 8.0', ['ph'],
+          lambda: (_num(df, 'ph') < 6.5) | (_num(df, 'ph') > 8.0))
+    return pd.DataFrame(results)
+
+
+def table_view_reconciliation(con, base_table='final_df', views=None):
+    """How many days the DuckDB views produced vs how many survive the left join onto the daily base table.
+    Restricted to hospitalizations present in the base table. Needs the wrangler's DuckDB connection."""
+    views = views or VIEW_FLAGS
+    raw = []
+    for view, flags in views.items():
+        for label, expr in flags.items():
+            sql = f"""
+                WITH base AS (SELECT DISTINCT {HOSP_KEY}, "{DATE_KEY}" FROM {base_table}),
+                v AS (SELECT * FROM {view}
+                      WHERE {HOSP_KEY} IN (SELECT DISTINCT {HOSP_KEY} FROM {base_table}))
+                SELECT
+                    SUM(CASE WHEN {expr} THEN 1 ELSE 0 END)                                   AS n_view_days,
+                    SUM(CASE WHEN {expr} AND b."{DATE_KEY}" IS NOT NULL THEN 1 ELSE 0 END)    AS n_matched_to_base
+                FROM v LEFT JOIN base b
+                  ON v.{HOSP_KEY} = b.{HOSP_KEY} AND v."{DATE_KEY}" = b."{DATE_KEY}"
+            """
+            try:
+                r = con.sql(sql).fetchone()
+            except Exception as e:                                   # a view may not exist at this point
+                raw.append(dict(view=view, flag=label, n_view_days=None, n_matched_to_base=None,
+                                note=f'not computed: {type(e).__name__}'))
+                continue
+            n_view, n_match = int(r[0] or 0), int(r[1] or 0)
+            raw.append(dict(view=view, flag=label, n_view_days=n_view, n_matched_to_base=n_match,
+                            n_lost_in_join=n_view - n_match, note=''))
+    out = pd.DataFrame(raw)
+    ok = out['n_view_days'].notna()
+    if ok.any():
+        sub = out[ok].copy()
+        for c in ['n_view_days', 'n_matched_to_base', 'n_lost_in_join']:
+            sub[c] = sub[c].astype(int)
+        shown, masked = _render_counts(sub, [], ['n_view_days', 'n_matched_to_base', 'n_lost_in_join'],
+                                       complementary=False)
+        # lost = view - matched: if lost is small, showing both of the others would reveal it
+        hide = sub['n_lost_in_join'].apply(lambda v: _small(int(v)))
+        shown.loc[hide & ~shown['n_matched_to_base'].astype(str).str.startswith('<'),
+                  'n_matched_to_base'] = 'suppressed'
+        shown['pct_lost_in_join'] = _blank_if(
+            [_pct(l, t) for l, t in zip(sub['n_lost_in_join'], sub['n_view_days'])], masked | hide)
+        out = pd.concat([shown, out[~ok]], ignore_index=True)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Exclusion-step snapshots
+# ----------------------------------------------------------------------------------------------------------------
+def snapshot(df, tag):
+    """Store aggregate counts at one point of the wrangler (the data frame itself is NOT retained)."""
+    df = _prep(df)
+    defs, _ = ebp_definitions(df)
+    row = {'step': tag, 'n_days': len(df),
+           'n_hospitalizations': int(df[HOSP_KEY].nunique()) if HOSP_KEY in df.columns else 0,
+           'n_providers': int(df[PROVIDER_KEY].nunique()) if PROVIDER_KEY in df.columns else 0}
+    for key, d in defs.items():
+        row[f'{key}_gate_days'] = int(d['gate'].sum())
+        row[f'{key}_flag_days'] = int((d['flag'] & d['gate']).sum())
+    _SNAPSHOTS[:] = [s for s in _SNAPSHOTS if s['step'] != tag] + [row]
+    print(f'[ebp_diagnostics] snapshot {tag}: {len(df):,} days')
+
+
+def table_snapshots():
+    """Flowchart counts after each exclusion step. A step that changes a count by 1..9 has the later value hidden, and
+    the 'dropped' column is measured against the previous SHOWN step, so a hidden step cannot be recovered from it."""
+    if not _SNAPSHOTS:
+        return pd.DataFrame()
+    raw = pd.DataFrame(_SNAPSHOTS).fillna(0)
+    count_cols = [c for c in raw.columns if c != 'step']
+    raw[count_cols] = raw[count_cols].astype(int)
+    out = raw.copy()
+    for c in count_cols:
+        out[c] = pd.Series([int(v) for v in raw[c]], index=raw.index, dtype=object)
+    dropped = pd.Series([None] * len(raw), index=raw.index, dtype=object)
+    for c in count_cols:
+        last_shown = None
+        for i in raw.index:
+            v = int(raw.loc[i, c])
+            hide = _small(v) or (last_shown is not None and _small(abs(last_shown - v)))
+            if hide:
+                out.loc[i, c] = f'<{MIN_CELL}' if _small(v) else 'suppressed'
+                if c == 'n_days':
+                    dropped[i] = f'<{MIN_CELL}'
+                continue
+            if c == 'n_days':
+                dropped[i] = 0 if last_shown is None else last_shown - v
+            last_shown = v
+    out['n_days_dropped_since_previous_shown_step'] = dropped
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Safety scan + writer
+# ----------------------------------------------------------------------------------------------------------------
+def assert_safe(df, name):
+    """Refuse to write a frame that has an identifier-like column or an unsuppressed small count."""
+    bad_cols = [c for c in df.columns if str(c).lower() in FORBIDDEN_OUTPUT_COLUMNS]
+    if bad_cols:
+        raise ValueError(f'{name}: forbidden column(s) in output: {bad_cols}')
+    for c in df.columns:
+        if str(c).startswith('n_') and df[c].dtype != object:
+            vals = pd.to_numeric(df[c], errors='coerce').dropna()
+            if ((vals > 0) & (vals < MIN_CELL)).any():
+                raise ValueError(f'{name}: column {c} has an unsuppressed count between 1 and {MIN_CELL - 1}')
+        if str(c).startswith('n_') and df[c].dtype == object:
+            for v in df[c].dropna():
+                if isinstance(v, (int, np.integer)) and 0 < v < MIN_CELL:
+                    raise ValueError(f'{name}: column {c} has an unsuppressed count between 1 and {MIN_CELL - 1}')
+
+
+README = """EBP aggregate diagnostics -- no patient-level data
+==================================================
+Everything here is a count, rate or quantile. Nothing contains identifiers, dates from the data or row-level records
+(the run timestamp in 00_run_info.csv is the only date).
+Counts of 1-9 are shown as "<10"; rates are blank when a numerator, denominator or complement is suppressed;
+quantiles are blank for groups that are too small (patient-day variables: <{mq} values; provider-level: <{mp} providers).
+The writer refuses to save a file that has an identifier-like column or an unsuppressed small count.
+
+00_run_info.csv                  run settings, constants used, EBPs that could not be evaluated (missing columns)
+01_overview.csv                  size of the final daily table
+02_ebp_funnel.csv                per EBP: all days -> gate days -> gate days in providers with >= {mpd} gate days
+                                 (predicts the model sample sizes) and days outside the gate
+03_ebp_rates_by_stratum.csv      per EBP, by calendar year and by (anonymized) hospital
+04_provider_distribution.csv     per EBP: spread ACROSS providers (counts and quantiles; no provider rows)
+05_continuous_distributions.csv  quantiles and out-of-plausible-range counts, overall and within each EBP's gate
+06_missingness.csv               missingness of model/covariate columns, overall and within each EBP's gate
+07_integrity_checks.csv          logical consistency checks (status PASS/FAIL/SKIPPED; exact even when the count is suppressed)
+08_view_reconciliation.csv       days produced by each DuckDB view vs days surviving the join onto the daily base table
+09_exclusion_steps.csv           counts after each pandas exclusion step (needs snapshot() calls in the wrangler);
+                                 a step that changes a count by 1-9 has the later value hidden
+""".format(mq=MIN_N_QUANTILES, mp=MIN_PROVIDERS_QUANTILES, mpd=MIN_PROVIDER_DAYS)
+
+
+def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='final_df'):
+    """Write every diagnostic file to out_dir and return {filename: DataFrame}."""
+    constants = {k: v for k, v in (constants or {}).items()
+                 if isinstance(v, (int, float, bool))
+                 or (isinstance(v, str) and '/' not in v and '\\' not in v)}   # scalars only; never a path
+    plausible = dict(PLAUSIBLE)
+    if 'GLUCOSE_VALID_MIN_MGDL' in constants and 'GLUCOSE_VALID_MAX_MGDL' in constants:
+        plausible['glucose_twa'] = (constants['GLUCOSE_VALID_MIN_MGDL'], constants['GLUCOSE_VALID_MAX_MGDL'])
+    os.makedirs(out_dir, exist_ok=True)
+    df = _prep(df)
+    defs, skipped = ebp_definitions(df)
+
+    info = [
+        ('generated_utc', _dt.datetime.now(_dt.timezone.utc).strftime('%Y-%m-%d %H:%M')),
+        ('python', platform.python_version()), ('pandas', pd.__version__), ('numpy', np.__version__),
+        ('timezone_setting', timezone or ''), ('min_cell', MIN_CELL), ('min_provider_days', MIN_PROVIDER_DAYS),
+        ('prone_min_admit_year', PRONE_MIN_ADMIT_YEAR),
+        ('prone_gate', f'PF<{PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}'),
+        ('ebps_evaluated', ', '.join(defs)),
+        ('ebps_skipped_missing_columns', '; '.join(f'{k}: {", ".join(v)}' for k, v in skipped.items())),
+        ('n_columns_used', df.shape[1]),
+    ]
+    info += [(f'constant:{k}', v) for k, v in sorted(constants.items())]
+    tables = {
+        '00_run_info.csv': pd.DataFrame(info, columns=['setting', 'value']),
+        '01_overview.csv': table_overview(df),
+        '02_ebp_funnel.csv': table_funnel(df, defs),
+        '03_ebp_rates_by_stratum.csv': table_strata(df, defs),
+        '04_provider_distribution.csv': table_provider_distribution(df, defs),
+        '05_continuous_distributions.csv': table_continuous(df, defs, plausible),
+        '06_missingness.csv': table_missingness(df, defs),
+        '07_integrity_checks.csv': table_integrity(df, constants),
+    }
+    if con is not None:
+        tables['08_view_reconciliation.csv'] = table_view_reconciliation(con, base_table=base_table)
+    tables['09_exclusion_steps.csv'] = table_snapshots()
+
+    for name, t in tables.items():
+        assert_safe(t, name)                      # nothing is written unless every frame passes
+    for name, t in tables.items():
+        if len(t):
+            t.to_csv(os.path.join(out_dir, name), index=False)
+    with open(os.path.join(out_dir, 'README.txt'), 'w', encoding='utf-8') as fh:
+        fh.write(README)
+
+    fails = tables['07_integrity_checks.csv']
+    fails = fails[fails['status'] == 'FAIL']['check'].tolist()
+    print(f'[ebp_diagnostics] wrote {sum(len(t) > 0 for t in tables.values())} files to {out_dir}')
+    print(f'[ebp_diagnostics] integrity checks failing: {fails if fails else "none"}')
+    if skipped:
+        print(f'[ebp_diagnostics] EBPs skipped (missing columns): {skipped}')
+    return tables

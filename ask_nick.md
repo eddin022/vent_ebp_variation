@@ -4,13 +4,13 @@
 
 1. **Prone episode gap threshold.** Currently no threshold: any supine (`not_prone`) position record between two prone records starts a new episode. Should a supine gap need a minimum duration (e.g. > 1 h, since patients who can't tolerate supine are re-proned within ~1 h) before it counts as a new episode? Affects `episode_start` and therefore who gets credit.
 
-2. **No position record before an eligible hour.** Currently no trigger fires unless a `not_prone` position record exists before the hour (conservative). Should a patient with no position record yet be treated as supine and trigger? This could add many early triggers, since positioning is documented sparsely.
+2. **No position record before an eligible hour.** Currently no trigger fires unless a `not_prone` position record exists before the hour (conservative). Should a patient with no position record yet be treated as supine and trigger?
 
-3. **PaO2 collect vs result.** The clock starts at the blood gas collection time rather than the result time; is that acceptable?
+3. **PaO2 collect vs result dttm.** The clock starts at the blood gas collection time rather than the result time; is that acceptable?
 
 4. ~~**Minimum opportunities per provider.**~~ **Resolved:** currently 10 (raised from 3, then 20/25, then lowered to 10; Barker used 2 primary, 5 sensitivity). The "providers with >= X opportunities" sensitivity threshold was correspondingly raised from 5 to 50, since 5 is below the primary filter and would otherwise be a no-op (it subsets data the primary filter has already restricted to >=10). Open sub-question: the primary filter runs *before* MICE imputation, so testing a *looser* threshold (below 10) as a sensitivity analysis isn't a simple constant change — it would need the filter moved to after imputation, which was built and then deliberately reverted earlier in this project. Ask before re-adding it if a lower-bound sensitivity check is wanted.
 
-5. **SF ratio alongside PF ratio.** Should SF ratio stay in the model, or should the adjustment set use PF only?
+5. **SF ratio alongside PF ratio.** Should SF ratio stay in the model?
 
 6. **24 h ventilation requirement.** The starter cohort (inherited from the main wrangler) requires a first vent episode of at least 24 h, so patients extubated or dying earlier never appear. Barker had no such requirement. Keep it for the prone analysis?
 
