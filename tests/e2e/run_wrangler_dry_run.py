@@ -1,0 +1,61 @@
+"""End-to-end dry run of vent_ebp_wrangler.ipynb: executes every code cell in order against the synthetic mini CLIF dataset
+(tests/e2e/make_mini_clif.py). Only the external pieces are stubbed: the LAPS2 and ARDS-classifier R subprocesses (stand-in laps2_data.parquet
+and ards_classifier_cohort.csv, the latter built from real PaO2 times so the UTC -> local enrollment check is exercised) and the diagnosis /
+CCSR tables. Plotting cells run with a headless matplotlib backend.
+
+    python tests/e2e/make_mini_clif.py
+    MPLBACKEND=Agg python tests/e2e/run_wrangler_dry_run.py        # exit code 1 if any cell fails
+Outputs (parquet, Table 1 HTML, diagnostics) go to tests/e2e/_work/ (gitignored).
+"""
+import sys, os, json, traceback, shutil, re, types, pickle
+HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.abspath(os.path.join(HERE,'..','..'))
+sys.path.insert(0,REPO)
+import duckdb, pandas as pd, numpy as np
+import json as _json
+os.chdir(REPO)
+E=os.path.join(HERE,'_work')
+CL=os.environ.get('CLIF_DIR',E+'/clif'); W=os.environ.get('WORK_DIR',E+'/wrangler_out')
+shutil.rmtree(W,ignore_errors=True); os.makedirs(W+'/intermediate_outputs'); os.makedirs(W+'/output_to_box')
+TZ='America/Chicago'
+ip=types.ModuleType('IPython'); ipd=types.ModuleType('IPython.display'); ipd.display=lambda *a,**k: None; ipd.HTML=lambda x:x; ip.display=ipd; ip.version_info=(8,0,0); ip.get_ipython=lambda: None
+sys.modules['IPython']=ip; sys.modules['IPython.display']=ipd
+import builtins; builtins.display=lambda *a,**k: None
+_nb=_json.load(open('vent_ebp_wrangler.ipynb'))
+class _C: pass
+cells=_nb['cells']
+g={'__name__':'__main__'}
+con=duckdb.connect(); con.execute(f"SET TimeZone='{TZ}'")
+g.update(con=con,timezone=TZ,output_path=W+'/intermediate_outputs',output_box_path=W+'/output_to_box',
+  cfg={'hospital_id_map':{'H1':'Hospital Ref','H2':'Hospital 1','H3':'Hospital 2'},'R_timezone':TZ},clif_path=CL,raw_path=W,db_path=CL,project_root=REPO,
+  hourly_resp_path=f'{CL}/hourly.parquet',patient_path=f'{CL}/patient.parquet',hosp_path=f'{CL}/hosp.parquet',vitals_path=f'{CL}/vitals.parquet',
+  provider_path=f'{CL}/provider.parquet',position_path=f'{CL}/position.parquet',meds_continuous_path=f'{CL}/medc.parquet',meds_intermittent_path=f'{CL}/medi.parquet',
+  labs_path=f'{CL}/labs.parquet',micro_non_culture_path=f'{CL}/micro.parquet',ecmo_path=f'{CL}/ecmo.parquet',resp_supp_path=f'{CL}/resp.parquet',adt_path=f'{CL}/adt.parquet')
+_ids=sorted(pd.read_parquet(CL+'/hosp.parquet').hospitalizations_joined_id)
+pd.DataFrame(dict(hospitalizations_joined_id=_ids,diagnosis_code=['J96']*len(_ids))).assign(ccsr_category='RSP',ccsr_category_name='Respiratory').to_pickle(W+'/ppdx.pkl')
+hr=pd.read_parquet(f'{CL}/hourly.parquet')
+pd.DataFrame([dict(hospitalizations_joined_id=h,recorded_date=d,laps2=float(np.random.default_rng(abs(hash((h,d)))%2**32).normal(80,20))) for (h,d),_ in hr.groupby(['hospitalizations_joined_id','recorded_date'])]).to_parquet(W+'/intermediate_outputs/laps2_data.parquet')
+_labs=pd.read_parquet(CL+'/labs.parquet'); _po=_labs[_labs.lab_category=='po2_arterial'].sort_values('lab_collect_dttm').drop_duplicates('hospitalizations_joined_id')
+_po=_po[_po.hospitalizations_joined_id.isin(_ids[::3])]
+pd.DataFrame(dict(hospitalization_id=_po.hospitalizations_joined_id+'_9',cohort_eligible=1,t_enrollment=_po.lab_collect_dttm.dt.tz_convert('UTC').dt.strftime('%Y-%m-%d %H:%M:%S'),cardiac_arrest_primary_dx=0)).to_csv(W+'/ards_classifier_cohort.csv')
+errors=[]; ran=0
+for i,c in enumerate(cells):
+    if c['cell_type']!='code': continue
+    src=''.join(c['source'])
+    if i<=5:
+        if 'import numpy' in src: exec(src,g)
+        continue
+    if 'subprocess.run' in src: print(f'-- cell {i} skipped: external R'); continue
+    if 'ccsr' in src and 'DXCCSR' in src or 'intermediate_diagnosis_code' in src or 'CREATE OR REPLACE TEMP TABLE primary_principle_diagnosis_code' in src or src.startswith('# result = subprocess'):
+        print(f'-- cell {i} skipped: diagnosis/ccsr'); continue
+    if 'CREATE OR REPLACE TABLE final_df AS' in src:
+        con.register('ppdx',pd.read_pickle(W+'/ppdx.pkl')); con.execute('CREATE OR REPLACE TEMP TABLE primary_principle_diagnosis_code AS SELECT * FROM ppdx')
+    if "pd.read_csv(f'{output_path}/ards_classifier_cohort.csv'" in src:
+        src=src.replace("f'{output_path}/ards_classifier_cohort.csv'",f"'{W}/ards_classifier_cohort.csv'")
+    try:
+        exec(compile(src,f'cell{i}','exec'),g); ran+=1
+    except BaseException as e:
+        tb=traceback.extract_tb(sys.exc_info()[2]); ln=[f for f in tb if f.filename==f'cell{i}']
+        errors.append(i); print(f'!! cell {i} FAILED: {type(e).__name__}: {str(e)[:350]}  (line {ln[-1].lineno if ln else "?"})  [{src.split(chr(10))[0][:70]}]')
+print('\ncells run:',ran,'| failed:',len(errors),errors)
+if errors: sys.exit(1)
+if hasattr(g.get('data'),'shape'): print('final data shape',g['data'].shape); g['data'].to_pickle(W+'/data.pkl')

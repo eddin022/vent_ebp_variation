@@ -1,0 +1,72 @@
+"""Run EVERY code cell of vent_ebp_regressions.ipynb, in order, on the wrangler's own parquet (top to bottom, as the notebook is meant to run).
+
+Substitutions (so it can run unattended on a laptop; nothing else is changed):
+  * the library cell loads only what is installed (patchwork / broom.mixed are optional here) and the config cell uses a stub config;
+  * m = 2 imputations instead of 5, sequential futures instead of multisession, output goes to a temp directory;
+  * when patchwork is missing, plot-combining cells get stand-in plot objects (the real plot functions are exercised separately at the end).
+After the notebook: the attending-effect recovery check (estimated effects must track the known truth from make_mini_clif.py).
+
+    python tests/e2e/make_mini_clif.py && MPLBACKEND=Agg python tests/e2e/run_wrangler_dry_run.py
+    python tests/e2e/run_regression_full_notebook.py        # ~10 minutes
+"""
+import json, os, subprocess, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
+PARQUET = os.environ.get('LPV_PARQUET', os.path.join(HERE, '_work', 'wrangler_out', 'intermediate_outputs', 'LPV_final_data.parquet'))
+TRUTH = os.path.join(HERE, '_work', 'clif', 'truth.json')
+if not os.path.exists(PARQUET): sys.exit(f'{PARQUET} not found: run tests/e2e/run_wrangler_dry_run.py first')
+cells = json.load(open(os.path.join(REPO, 'vent_ebp_regressions.ipynb')))['cells']
+code = [(i, ''.join(c['source'])) for i, c in enumerate(cells) if c['cell_type'] == 'code']
+fp = lambda p: p.replace('\\', '/')
+
+have_patchwork = subprocess.run(['Rscript', '-e', 'quit(status = !requireNamespace("patchwork", quietly = TRUE))']).returncode == 0
+LIBS = ['jsonlite', 'lme4', 'mice', 'arrow', 'gt', 'dplyr', 'gtsummary', 'arm', 'ggplot2', 'broom.mixed', 'data.table', 'lubridate', 'future.apply',
+        'patchwork', 'rlang', 'forcats', 'performance', 'mitml', 'tidyr', 'tibble', 'scales', 'stringr']
+R = [f'''options(warn = 1)
+for (p in c({', '.join(json.dumps(x) for x in LIBS)})) if (requireNamespace(p, quietly = TRUE)) suppressPackageStartupMessages(library(p, character.only = TRUE))
+file.copy("{fp(os.path.join(REPO, 'ebp_model_diagnostics.R'))}", file.path(tempdir(), "ebp_model_diagnostics.R"))   # the notebook sources it from its working directory
+setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
+config <- list(data = list(file = "{fp(PARQUET)}"), parallel = list(omp_num_threads = 1, mkl_num_threads = 1, openblas_num_threads = 1, veclib_maximum_threads = 1, numexpr_num_threads = 1))
+Ops.stubplot <- function(e1, e2) e1                      # stand-in for patchwork's plot arithmetic
+''']
+if not have_patchwork:
+    R.append('''.stub <- function(...) structure(list(), class = "stubplot")
+plot_annotation <- .stub
+.ggsave_real <- ggplot2::ggsave; ggsave <- function(filename, plot = NULL, ...) if (inherits(plot, "stubplot")) invisible(NULL) else .ggsave_real(filename, plot = plot, ...)
+''')
+n_run = 0; REAL_PLOT_FUNS = []
+for i, s in code:
+    if s.startswith('library(jsonlite)') or s.startswith('config <- jsonlite::fromJSON'): continue        # replaced above
+    s = s.replace('m         <- 5', 'm         <- 2').replace('future::plan(multisession, workers = max_workers)', 'future::plan(future::sequential)')
+    s = s.replace('Sys.setenv(', 'Sys.setenv(', 1)
+    R.append(f'cat("--- cell {i}\\n")\n' + s)
+    if not have_patchwork and ('provider_proportion_plot <- function(' in s or 'random_effect_aor <- function(' in s or 'create_forest_plot <- function(' in s):
+        name = 'provider_proportion_plot' if 'provider_proportion_plot <- function(' in s else 'random_effect_aor' if 'random_effect_aor <- function(' in s else 'create_forest_plot'
+        REAL_PLOT_FUNS.append((name, s))
+        R.append(f'.real_{name} <- {name}; {name} <- function(...) .stub()')
+    n_run += 1
+# the real plot functions, called once each on real model output (skipped where they need patchwork)
+if REAL_PLOT_FUNS:
+    for name, s in REAL_PLOT_FUNS: R.append(s)
+R.append(f'''
+cat("=== post-notebook checks ===\\n")
+cat_plot <- provider_rate_plot(prone_re, "x"); .ggsave_real(file.path(tempdir(), "c.png"), plot = cat_plot, width = 6, height = 3); cat("caterpillar plot ok\\n")
+pa <- provider_proportion_plot(data = prone_data[[1]], outcome = !!sym("prone_credit"), plot_title = "t", fill_name = "f"); cat("proportion plot ok\\n")
+pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
+res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits, other_re_var = round(s$other_re_variance, 2))))
+print(res, row.names = FALSE)
+stopifnot(nrow(res) >= 15, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+truth <- jsonlite::fromJSON("{fp(TRUTH)}")
+recovery <- function(re, eff, label, expect_sign) {{
+  idx <- as.integer(sub("Q", "", re$prov_npi_shifted)); r <- cor(log(re$AOR), eff[idx + 1])
+  cat(sprintf("  %-14s correlation of estimated attending effect with the truth: %+.2f (expected sign %+d)\\n", label, r, expect_sign)); stopifnot(expect_sign * r > 0.4)
+}}
+recovery(prone_re, truth$prone, "prone", 1); recovery(sup_re, truth$sup, "SUP", 1); recovery(sbt_re, truth$sbt, "SBT", 1); recovery(hyper_re, truth$glucose, "hyperglycemia", -1)
+cat("FULL NOTEBOOK RUN PASSED\\n")
+''')
+script = os.path.join(HERE, '_work', 'regression_full_notebook.R'); os.makedirs(os.path.dirname(script), exist_ok=True)
+open(script, 'w').write('\n\n'.join(R))
+print(f'{n_run} code cells, patchwork {"installed" if have_patchwork else "missing (plot-combining cells use stand-ins)"}; running ...', flush=True)
+r = subprocess.run(['Rscript', script], capture_output=True, text=True)
+open(os.path.join(HERE, '_work', 'regression_full_notebook.log'), 'w').write(r.stdout + '\n=== stderr ===\n' + r.stderr)
+print(r.stdout[-3500:]); print(r.stderr[-2500:] if r.returncode else '')
+sys.exit(r.returncode)

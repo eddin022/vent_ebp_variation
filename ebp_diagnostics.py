@@ -40,9 +40,10 @@ QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
 # Keep in sync with min_provider_days / min_admit_year there.
 MIN_PROVIDER_DAYS = 10
 PRONE_MIN_ADMIT_YEAR = 2014
-PRONE_PF_MAX = 150            # PF < 150 (strict, as in the day-level prone filter)
+PRONE_PF_MAX = 150            # PF <= 150, inclusive (Barker; matches PRONE_PF_MAX in the wrangler)
 PRONE_FIO2_MIN = 0.6
 PRONE_PEEP_MIN = 5
+MIN_PRONE_DAYS_NOTE = 'prone gate = prone_opportunity (qualifying supine daytime gas) and prone_cohort_entry (day-one gate)'
 
 HOSP_KEY = 'hospitalizations_joined_id'
 DATE_KEY = 'date'
@@ -200,16 +201,29 @@ def ebp_definitions(df):
         return build
 
     def prone():
-        flag = _bool(df['prone_position'])
-        phys = ((_num(df, 'pf_ratio_paired_min') < PRONE_PF_MAX) & (_num(df, 'vent_fio2_max') >= PRONE_FIO2_MIN)
-                & (_num(df, 'vent_peep_max') >= PRONE_PEEP_MIN))
-        gate = phys
+        # Day-level prone model: a day is an opportunity when a supine daytime gas meets the physiology (wrangler),
+        # and the hospitalization passed the day-one entry gate. The model outcome is prone_credit.
+        flag = _bool(df['prone_credit'])
+        gate = _bool(df['prone_opportunity']) & _bool(df['prone_cohort_entry'])
         if 'admit_year' in df.columns:
-            gate = phys & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
-        # vent_ebp_regressions.ipynb counts a provider's eligible days BEFORE applying the admit-year floor, so the
-        # provider-volume filter is evaluated on the physiology-only mask and the year floor is applied afterwards.
-        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_position',
-                    flag_is_adverse=False, provider_mask=phys.fillna(False))
+            gate = gate & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
+        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_credit', flag_is_adverse=False)
+
+    def prone_day_one():
+        flag = _bool(df['prone_credit'])
+        gate = _bool(df['prone_opportunity']) & _bool(df['prone_cohort_entry']) & _bool(df['prone_day_one'])
+        if 'admit_year' in df.columns:
+            gate = gate & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
+        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_credit', flag_is_adverse=False)
+
+    def sup72():
+        flag = _bool(df['sup72_outcome'])
+        return dict(gate=_bool(df['sup72_eligible']), flag=flag, modeled=flag, modeled_name='sup72_outcome', flag_is_adverse=False)
+
+    def hyper_first_controlled():
+        flag = _bool(df['hyperglycemia'])
+        gate = (_num(df, 'glucose_n_readings') >= 1).fillna(False) & _bool(df['on_or_after_first_glucose_le180'])
+        return dict(gate=gate, flag=flag, modeled=~flag, modeled_name='hyperglycemia_avoided', flag_is_adverse=True)
 
     def paralytic():
         flag = _bool(df['paralytic_meds'])
@@ -222,9 +236,15 @@ def ebp_definitions(df):
         ['hypoglycemia', 'glucose_n_readings'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
     add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading that day)',
         ['hyperglycemia', 'glucose_n_readings'], glucose('hyperglycemia', 'hyperglycemia_avoided'))
-    add('prone_day', f'Prone, day-level (gate: PF<{PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}, '
-                     f'admit year>={PRONE_MIN_ADMIT_YEAR})',
-        ['prone_position', 'pf_ratio_paired_min', 'vent_fio2_max', 'vent_peep_max'], prone)
+    add('prone_day', f'Prone, day-level (gate: qualifying supine gas PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; '
+                     f'day-one entry gate; admit year>={PRONE_MIN_ADMIT_YEAR})',
+        ['prone_credit', 'prone_opportunity', 'prone_cohort_entry'], prone)
+    add('prone_day_one', 'Prone sensitivity: day one only (Barker-style, one row per patient)',
+        ['prone_credit', 'prone_opportunity', 'prone_cohort_entry', 'prone_day_one'], prone_day_one)
+    add('sup_hour_48_72', 'SUP sensitivity: one opportunity per patient (dose between vent hour 48 and 72)',
+        ['sup72_outcome', 'sup72_eligible'], sup72)
+    add('hyperglycemia_first_controlled', 'Hyperglycemia sensitivity: days from the first glucose <= threshold',
+        ['hyperglycemia', 'glucose_n_readings', 'on_or_after_first_glucose_le180'], hyper_first_controlled)
     add('paralytic', 'Paralytic use (all days; no model yet)', ['paralytic_meds'], paralytic)
     return defs, skipped
 
@@ -233,7 +253,9 @@ _USED_COLUMNS = set([HOSP_KEY, DATE_KEY, PROVIDER_KEY, 'mdm_link_id', 'hospital_
                      'sbt_eligible', 'sbt_performed', 'sup', 'vent_episode_duration_48hr_min',
                      'vent_episode_duration_hours', 'hypoglycemia', 'hyperglycemia', 'glucose_n_readings',
                      'glucose_twa', 'glucose_covered_hours', 'prone_position', 'paralytic_meds', 'pf_ratio_paired_min',
-                     'vent_fio2_max', 'vent_peep_max']) | set(CONTINUOUS_COLUMNS) | set(MISSINGNESS_COLUMNS)
+                     'vent_fio2_max', 'vent_peep_max', 'prone_opportunity', 'prone_credit', 'prone_cohort_entry', 'prone_day_one',
+                     'prone_day_complete', 'prone_entry_sustained', 'prone_entry_proned24', 'sup72_eligible', 'sup72_outcome',
+                     'on_or_after_first_glucose_le180', 'ever_glucose_le180']) | set(CONTINUOUS_COLUMNS) | set(MISSINGNESS_COLUMNS)
 
 
 def _prep(df):
@@ -486,6 +508,18 @@ def table_integrity(df, constants):
     check('vent48_flag_matches_duration', 'vent_episode_duration_48hr_min equals duration >= 48 h',
           ['vent_episode_duration_48hr_min', 'vent_episode_duration_hours'],
           lambda: _bool(df['vent_episode_duration_48hr_min']) != (_num(df, 'vent_episode_duration_hours') >= 48))
+    check('prone_credit_implies_opportunity', 'prone_credit TRUE only on prone_opportunity days',
+          ['prone_credit', 'prone_opportunity'], lambda: _bool(df['prone_credit']) & ~_bool(df['prone_opportunity']))
+    check('prone_day_one_is_opportunity', 'prone_day_one TRUE only on prone_opportunity days',
+          ['prone_day_one', 'prone_opportunity'], lambda: _bool(df['prone_day_one']) & ~_bool(df['prone_opportunity']))
+    check('prone_day_one_unique', 'at most one prone_day_one day per hospitalization', ['prone_day_one', HOSP_KEY],
+          lambda: _bool(df['prone_day_one']) & df.assign(_d=_bool(df['prone_day_one'])).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
+    check('sup72_requires_72h', 'sup72_eligible only for hospitalizations with a vent episode >= 72 h',
+          ['sup72_eligible', 'vent_episode_duration_hours'], lambda: _bool(df['sup72_eligible']) & ~(_num(df, 'vent_episode_duration_hours') >= 72))
+    check('sup72_one_row_per_hosp', 'at most one sup72_eligible day per hospitalization', ['sup72_eligible', HOSP_KEY],
+          lambda: _bool(df['sup72_eligible']) & df.assign(_d=_bool(df['sup72_eligible'])).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
+    check('first_controlled_implies_ever', 'on_or_after_first_glucose_le180 TRUE only when ever_glucose_le180',
+          ['on_or_after_first_glucose_le180', 'ever_glucose_le180'], lambda: _bool(df['on_or_after_first_glucose_le180']) & ~_bool(df['ever_glucose_le180']))
     check('fio2_is_fraction', 'vent_fio2_max <= 1 (a value above 1 suggests FiO2 stored as a percent)',
           ['vent_fio2_max'], lambda: _num(df, 'vent_fio2_max') > 1.0)
     check('ph_plausible', 'pH between 6.5 and 8.0', ['ph'],
@@ -535,6 +569,34 @@ def table_view_reconciliation(con, base_table='final_df', views=None):
             [_pct(l, t) for l, t in zip(sub['n_lost_in_join'], sub['n_view_days'])], masked | hide)
         out = pd.concat([shown, out[~ok]], ignore_index=True)
     return out
+
+
+def table_sup_dosing(con):
+    """Once-daily dosing and held-dose look at the PPI/H2 administrations (DuckDB view sup_admin). Counts only: how many rows
+    are charted as not given / zero dose, and how many administrations a patient-day has for each drug."""
+    try:
+        a = con.sql("""SELECT 'by_action' AS part, source AS grp, COALESCE(mar_action_category, '(missing)') AS sub,
+                         COUNT(*) AS n_rows, SUM(CASE WHEN med_dose IS NULL OR med_dose = 0 THEN 1 ELSE 0 END) AS n_zero_or_missing_dose
+                  FROM sup_admin GROUP BY 1, 2, 3 ORDER BY 2, 4 DESC""").df()
+        b = con.sql("""WITH d AS (SELECT hospitalizations_joined_id, CAST(admin_dttm AS DATE) AS date, med_category, COUNT(*) AS n
+                                FROM sup_admin GROUP BY 1, 2, 3)
+                  SELECT 'admins_per_patient_day' AS part, med_category AS grp, '' AS sub, COUNT(*) AS n_rows,
+                         SUM(CASE WHEN n = 1 THEN 1 ELSE 0 END) AS n_one, SUM(CASE WHEN n = 2 THEN 1 ELSE 0 END) AS n_two,
+                         SUM(CASE WHEN n >= 3 THEN 1 ELSE 0 END) AS n_three_plus
+                  FROM d GROUP BY 1, 2 ORDER BY 4 DESC""").df()
+    except Exception as e:
+        return pd.DataFrame([dict(part='not computed', grp=type(e).__name__, sub='')])
+    outs = []
+    for raw, cols in ((a, ['n_rows', 'n_zero_or_missing_dose']), (b, ['n_rows', 'n_one', 'n_two', 'n_three_plus'])):
+        if raw.empty:
+            continue
+        shown, masked = _render_counts(raw, ['part'], cols, complementary=False)
+        if 'n_one' in cols:
+            shown['pct_one_admin'] = _blank_if([_pct(x, n) for x, n in zip(raw['n_one'], raw['n_rows'])], masked)
+        else:
+            shown['pct_zero_or_missing_dose'] = _blank_if([_pct(x, n) for x, n in zip(raw['n_zero_or_missing_dose'], raw['n_rows'])], masked)
+        outs.append(shown)
+    return pd.concat(outs, ignore_index=True) if outs else pd.DataFrame()
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -622,6 +684,8 @@ The writer refuses to save a file that has an identifier-like column or an unsup
 08_view_reconciliation.csv       days produced by each DuckDB view vs days surviving the join onto the daily base table
 09_exclusion_steps.csv           counts after each pandas exclusion step (needs snapshot() calls in the wrangler);
                                  a step that changes a count by 1-9 has the later value hidden
+13_sup_dosing.csv                SUP drug administrations: rows charted as not given / zero dose, and administrations per patient-day by drug
+                                 (once-daily dosing look; needs the DuckDB view sup_admin)
 """.format(mq=MIN_N_QUANTILES, mp=MIN_PROVIDERS_QUANTILES, mpd=MIN_PROVIDER_DAYS)
 
 
@@ -642,7 +706,7 @@ def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='
         ('python', platform.python_version()), ('pandas', pd.__version__), ('numpy', np.__version__),
         ('timezone_setting', timezone or ''), ('min_cell', MIN_CELL), ('min_provider_days', MIN_PROVIDER_DAYS),
         ('prone_min_admit_year', PRONE_MIN_ADMIT_YEAR),
-        ('prone_gate', f'PF<{PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}'),
+        ('prone_gate', f'PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}, supine daytime gas, day-one entry gate'),
         ('ebps_evaluated', ', '.join(defs)),
         ('ebps_skipped_missing_columns', '; '.join(f'{k}: {", ".join(v)}' for k, v in skipped.items())),
         ('n_columns_used', df.shape[1]),
@@ -660,6 +724,7 @@ def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='
     }
     if con is not None:
         tables['08_view_reconciliation.csv'] = table_view_reconciliation(con, base_table=base_table)
+        tables['13_sup_dosing.csv'] = table_sup_dosing(con)
     tables['09_exclusion_steps.csv'] = table_snapshots()
 
     for name, t in tables.items():

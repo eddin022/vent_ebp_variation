@@ -6,12 +6,14 @@ Measures attending-level variation in adherence to ventilator evidence-based pra
 
 | Step | Notebook | Output |
 |------|----------|--------|
-| 1 | `vent_ebp_wrangler.ipynb` (Python/DuckDB) | `intermediate_outputs/LPV_final_data.parquet`, `ards_classifier_cohort.csv`, `laps2_data.parquet` |
-| 2 | `vent_ebp_regressions.ipynb` (R) | day-level models: prone, SBT, SUP, hypo-/hyperglycemia avoidance |
-| 3 | `vent_ebp_prone_wrangler.ipynb` (Python/DuckDB) | `intermediate_outputs/prone_opportunities.parquet` and `prone_opportunities_ards_sensitivity.parquet` (opportunities re-sequenced from the ARDS classifier's `t_enrollment`), Table 1 (needs step 1 outputs) |
-| 4 | `vent_ebp_prone_regression.ipynb` (R) | event-triggered prone model, sensitivity analyses, figures in `output_to_box/` |
+| 1 | `vent_ebp_wrangler.ipynb` (Python/DuckDB) | `intermediate_outputs/LPV_final_data.parquet` (one row per hospitalization-day), `ards_classifier_cohort.csv`, `laps2_data.parquet`, Table 1 HTML and the aggregate diagnostics in `output_to_box/` |
+| 2 | `vent_ebp_regressions.ipynb` (R) | day-level models: prone, SBT, SUP, hypoglycemia and hyperglycemia avoidance, with sensitivity analyses, figures and `comprehensive_model_summary.html` in `output_to_box/` |
 
-Run each notebook top to bottom. Step 1 calls external R scripts (`laps2_wrangler.R`, `ards_classifier.R`, via `run_laps2.bat` / `run_ards.bat` on Windows).
+Run each notebook top to bottom. Step 1 calls external R scripts (`laps2_wrangler.R`, `ards_classifier.R`, via `run_laps2.bat` / `run_ards.bat` on Windows). The day-level prone logic is in `prone_day.py` and the JAMA-style Table 1 formatting in `table1.py`; both are imported by the wrangler. The earlier event-triggered prone notebooks are in `archive/`.
+
+Tests (no patient data needed): `python tests/test_prone_day.py` (prone logic on hand-built cases) and `Rscript tests/crossed_random_effects_check.R` (the crossed attending / hospitalization random-effects specification and the MOR / ICC code on simulated data). `Rscript compare_lme4_fits.R <rds>` refits a saved dataset to compare lme4 versions.
+
+End-to-end dry runs on a synthetic mini CLIF dataset (attendings with known tendencies; only the LAPS2 and ARDS-classifier R subprocesses are stubbed): `python tests/e2e/make_mini_clif.py`, then `MPLBACKEND=Agg python tests/e2e/run_wrangler_dry_run.py` (runs every wrangler cell) and `python tests/e2e/run_regression_dry_run.py` (runs the regression notebook's models, sensitivities, tables and report on the wrangler's own parquet, and checks that the estimated attending effects track the truth). Several minutes each; output goes to the gitignored `tests/e2e/_work/`.
 
 ## Setup
 
@@ -25,6 +27,6 @@ Troubleshooting files with no patient-level data (counts, rates, quantiles; coun
 
 ## Documentation
 
-- `proning_methods.md`: design and plan for the prone pipeline; `prone_method_summary.md`: methods text as currently implemented.
+- `plans/261029_plan.md`: plan for the changes from the 10/26 meeting (flowcharts, decisions, workstreams); `proning_methods.md`: design of the day-level prone analysis; `prone_method_summary.md`: methods text as currently implemented.
 - `ask_nick.md`: open methodological questions; `todo.md`: task log.
 - `CLAUDE.md`: full project and CLIF reference (local only).

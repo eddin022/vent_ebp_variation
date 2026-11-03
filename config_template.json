@@ -28,8 +28,6 @@
     "numexpr_num_threads": 2
   },
   "data": {
-    "file": "intermediate_outputs/LPV_final_data.parquet",
-    "prone_file": "intermediate_outputs/prone_opportunities.parquet",
-    "prone_ards_sensitivity_file": "intermediate_outputs/prone_opportunities_ards_sensitivity.parquet"
+    "file": "intermediate_outputs/LPV_final_data.parquet"
   }
 }

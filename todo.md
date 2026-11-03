@@ -1,30 +1,52 @@
 # To do
 
-## Prone (event-triggered) pipeline
+Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md). Status below is from the implementation on 11/02; **nothing has been run on real data** (the parquet and DuckDB files are not on the development machine). Everything with logic was checked on hand-built cases or simulated data: `python tests/test_prone_day.py`, `Rscript tests/crossed_random_effects_check.R`, and the end-to-end dry runs in `tests/e2e/` (see README).
 
-- [x] **Vasopressor level (and code status) removed again.** The EoL norepinephrine-equivalent code (`vasopressor_ne.py`, `outlier_config.json`, embedded in `vent_ebp_prone_wrangler.ipynb`) and the code-status join were added as covariates, then permanently removed — from the wrangler (no longer computed at all) and from every model's `explanatory_vars`/`factor_vars`/`reference_levels` in `vent_ebp_prone_regression.ipynb`. In Barker's own model, code status was significant (OR 0.17, 95% CI 0.06–0.48) but vasopressor dose was not (CIs crossed 1); both are dropped regardless. This also resolves the two items previously tracked here about EoL helper quirks (weight-based vasopressin unit bug, dropped-outlier-dose behavior) — moot now that the code is gone. If vasopressor level is ever re-added, re-check both before reusing `vasopressor_ne.py` as is.
-- [x] **ARDS classifier is now a marker, not an exclusion (both pipelines).** Primary analyses keep all hospitalizations; the ARDS-eligible population is a sensitivity analysis using `ards_eligible == 1` and `t_enrollment` (UTC in the classifier CSV, converted to local). Event level: the 24 h trigger chain is re-sequenced from `t_enrollment` in the wrangler and written to `prone_opportunities_ards_sensitivity.parquet` (plain filtering would let a pre-enrollment clock displace the first post-enrollment opportunity). Day level: days with `date >=` local date of `t_enrollment` (`on_or_after_enrollment`). Main wrangler: classifier merge changed from INNER to LEFT. Prone regression: `require_ards_eligible` default `FALSE`, new sensitivity entry reading the sensitivity parquet (config `data.prone_ards_sensitivity_file`). Day-level prone model: `ards_eligible` gate removed, new sensitivity model after the Prone summary. Not yet run on real data: the wranglers' `check_enrollment_time_match` will warn/raise if the converted `t_enrollment` does not line up with blood-gas / prone times.
-- [ ] Look at the real ARDS sensitivity output: `t_enrollment` can equal the first prone time, so primary opportunities before it (which can earn credit) are not in the sensitivity set; the notebooks print counts by `prone_credit`. At the day level the enrollment day is prone by construction in that case (inflates the day-level sensitivity rate).
-- [x] *(superseded by the item above)* **ARDS inclusion gate is now a toggle; lives in the regression notebook, not the wrangler.** `ards_eligible` is always joined via `LEFT JOIN` (defaults to 0/not eligible when the classifier has no result — only a classifier-confirmed eligible result is `True`), so it's always available as a covariate. `PRONE_REQUIRE_ARDS_ELIGIBLE` in `vent_ebp_prone_wrangler.ipynb` defaults `FALSE` (no exclusion — the parquet is a superset). `prone_filter$require_ards_eligible` in `vent_ebp_prone_regression.ipynb` defaults `TRUE` and is the actual gate for the primary analysis; set it `FALSE` there for the Barker-style population. (First tried both defaulting `TRUE` — found that made the regression-level toggle a no-op, since the wrangler had already stripped every `ards_eligible == 0` row before the parquet was written. Flipped the wrangler to `FALSE` so the regression notebook can compare both populations without re-running the wrangler.) PF threshold also changed to `<=150` (inclusive), matching Barker's exact threshold (was `<150`) — unrelated to the toggle, kept as is.
-- [x] **Ran a 4-way ARDS x provider-threshold comparison and a case-mix-covariates x 2014-floor comparison** as two temporary ad hoc sections appended to `vent_ebp_prone_regression.ipynb` (`run_prone_comparison_model`, `run_prone_covariate_year_comparison_model`). Findings folded into the primary model: `prone_filter$require_ards_eligible = TRUE`, `prone_filter$min_admit_year_enabled = TRUE`, `prone_filter$min_provider_opportunities = 10`, covid/code status/pressor level/pf_ratio excluded as covariates (see the entries above). Both temporary sections, and the now-dead `data_raw_for_comparison` snapshot they used, have been removed from the notebook.
-- [ ] Decide whether to also add `ards_eligible` to `explanatory_vars` as a model covariate (separate from the inclusion-gate toggle above). Related open question: `ask_nick.md` #9 (whether to also add Barker's second-confirmatory-measurement requirement).
-- [x] **False alarm, corrected:** a code review of the primary model + sensitivity analyses flagged that the wrangler's `fillna(False)` (no classifier row → `ards_eligible = 0`) seemed to contradict this doc's and CLAUDE.md's wording, which read as "no result defaults to eligible/`True`." Briefly changed the wrangler to `fillna(True)` to match that wording — this was wrong. Confirmed the intended design is the opposite: `ards_eligible` should default to `False`, and only a classifier-confirmed eligible result is `True`. Reverted the wrangler back to `fillna(False)` and corrected the wording in every doc (this file, `CLAUDE.md`, `proning_methods.md`, `prone_method_summary.md`) that had stated it backwards — CLAUDE.md's original text was the root of the confusion, not the code.
+## Done (implemented, tested on synthetic / hand-built data)
 
-## Proposed, not yet decided
+- [x] Cohort rebuild: the set-tidal-volume rule, the IBW exclusion and the Task 14 non-VC counts are gone from `vent_ebp_wrangler.ipynb`; Figure 1 numbers rewritten. LTVV columns are legacy.
+- [x] Day-level prone: `prone_day.py` + wrangler cell "Day-level prone opportunities" + regression "Prone model" (outcome `prone_credit`). Event-triggered notebooks archived (`archive/`).
+- [x] Prone sensitivities: ARDS classifier (days on or after enrollment), day one only, 07:00-19:00 window, complete days, first 72 h, attendings >= 50 days, hospitalization intercept.
+- [x] ICU type in all five daily models; unmatched ADT rows now stay missing instead of `general_icu`.
+- [x] SUP sensitivity (one opportunity per patient, vent hour 48-72, attending at hour 72) and a dosing diagnostic (`13_sup_dosing.csv`).
+- [x] Hyperglycemia: direction confirmed (flag is TWA > 180; "at or below 180" described the avoidance outcome, wording fixed); first-controlled-glucose sensitivity (drops never-controlled hospitalizations).
+- [x] Hospitalization intercept sensitivity for all daily models; `fit_glmer_model` takes several random effects; `summarize_model` picks the attending variance by name and puts every variance in the ICC denominator; `crossed_random_effects_check.R` confirms the formula is crossed.
+- [x] Pooled provider effects, risk- and reliability-adjusted rates and caterpillar plots for all five models; fit health (singular / convergence messages), package versions and the NNT definition in the summary report.
+- [x] JAMA-style Table 1 (`table1.py`): cohort, prone days, prone hospitalizations.
+- [x] Aggregate diagnostics updated for the new prone gate, SUP and glucose sensitivities.
 
-- [ ] **Think more about uncertainty intervals for MOR, ICC and provider AOR/rates** (`vent_ebp_prone_regression.ipynb`, summary and provider-effect cells). Rubin's Rules pools across imputations correctly, but the within-imputation variance is approximate: MOR/ICC use a delta-method Wald SE on the provider SD (crude for a variance component), and provider AOR/rate intervals use `condVar`, which ignores uncertainty in the fixed effects and the variance component. Decide whether that is acceptable for JAMA or whether to use profile-likelihood / bootstrap intervals (and how to combine those across imputations).
+## First site run (needs the real data)
 
-- [ ] Add a `hosp_with_abg_in_network` count to the flowchart (the hospital-network exclusion is now applied at the blood-gas level, so the flow diagram lost that box).
-- [ ] Add first-eligible-day and patient-random-intercept sensitivity analyses to the daily models (SBT, SUP, hypoglycemia, hyperglycemia).
-- [ ] Check on real data how often an SBT starts before 2 pm and how often the attending changes between SBT eligibility and 2 pm, to decide whether SBT needs an event-anchored attribution.
-- [ ] Consider a one-opportunity-per-patient design for SUP (trigger at vent hour 48).
+- [ ] Back up the 10/13 `LPV_final_data.parquet` and results before the rebuild overwrites them.
+- [ ] Run `vent_ebp_wrangler.ipynb` then `vent_ebp_regressions.ipynb` top to bottom; compare counts with the 10/13 baseline (cohort effects first, then the prone change). SBT eligible / delivered counts should rise (pressure-mode days now have rows).
+- [ ] Read the wrangler's printed checks: the SBT CPAP blank-pressure-support table, the ICU-type no-match count, the SUP 36 h-lookback diagnostic, `prone_flowchart_counts.csv`, `ebp_diagnostics/` (integrity checks must all pass).
+- [ ] Hypoglycemia MOR (1.077 on 10/13, about 1.02 later): run `compare_lme4_fits.R` on `intermediate_outputs/hypo_data_for_refit.rds` under the old and the new lme4 / Matrix; then pin the version in `r_requirements.yaml` (currently `r-lme4=1.1_37`). Ask which lme4 the site machine had on 10/13.
+- [ ] Hospitalization intercept: read the variance components from the real crossed fits. In the 10/13 event-level run the printed ICC (0.008) and MOR (1.33) together implied a hospitalization variance near 8, which is too large to be identified by clusters of about two opportunities. The same signature appeared in simulation: with a near-ceiling outcome (98% adherent) the hospitalization variance ran off while the MOR barely moved and the ICC fell about tenfold. The summary report now prints the other random-effect variance next to the fit health.
+- [ ] Check how often an SBT starts before 14:00 and how often the attending changes between eligibility and 14:00 (decides whether SBT needs its own attribution).
+- [ ] Look at the real ARDS sensitivity: `t_enrollment` can equal the first prone time, so the enrollment day can be prone by construction (inflates the day-level sensitivity rate).
+
+## Waiting on a decision
+
+- [ ] **Q6 (Nick):** what counts as "proned within 24 h of the first qualifying gas" (`ask_nick.md` #11). Default option B (`PRONE_ENTRY_PRONE_RULE = 'any_record'`); only the day-one entry gate depends on it.
+- [ ] Once-daily SUP dosing in the hour 48-72 window (look at `13_sup_dosing.csv` and the 36 h-lookback diagnostic first), and whether held / not-given doses should be excluded from the SUP view.
+- [ ] SBT: whether a CPAP row with a blank pressure-support value should count as a delivered trial (it fails `PS <= 8` today).
+- [x] **Day-one attending for prone: settled 11/02.** Day one is credited to the attending 5 h after intubation, as for every daily EBP; later days use the 14:00 attending. This is what the code already does (no change). The old "14:00 attending owns the whole day" wording was corrected in the docs.
+- [ ] Hospital for a stitched stay (first hospital today); as-of-gas covariates for prone (daily values today); imputation shared by five outcomes with no outcome in the imputation model.
+
+## Proposed, not decided
+
+- [ ] First-eligible-day sensitivity for the SBT, SUP, hypoglycemia and hyperglycemia models.
+- [ ] MICU-only glucose runs (MICU-only raised the MOR in the LPV paper).
+- [ ] Admission-year odds ratios around PROSEVA (needs a run with no 2014 floor); CRRT / devices as a severity marker.
+- [ ] Uncertainty intervals for MOR, ICC and provider AOR / rates: MOR/ICC use a delta-method Wald SE on the attending SD (crude for a variance component) and AOR/rate intervals use `condVar`, ignoring uncertainty in the fixed effects and variance component. Decide whether profile-likelihood or bootstrap intervals are needed for JAMA.
+- [ ] Add a `hosp_with_abg_in_network` style count to the prone flowchart if the network exclusion matters there.
+- [ ] Plots and the trends/sites section (next meeting).
 
 ## Housekeeping
 
-- [ ] Delete `vasopressor_ne.py` and `outlier_config.json` (dead since the vasopressor covariate was removed; nothing imports them).
-- [ ] `vent_ebp_prone_regression.ipynb` markdown cell "Sensitivity analyses" still says "the 20-opportunity primary filter"; the code and `prone_filter` use 10. Fix the text.
 - [ ] `temp/` holds old notebook copies (`ebp_wrangler`, `ebp_regressions`); remove if no longer needed.
-- [ ] Keep `PRONE_MIN_OPPORTUNITIES` (wrangler) and `prone_filter$min_provider_opportunities` (regression) in sync; docs now say 10.
+- [ ] Forest-plot axis ranges for the newer models are placeholders copied from Prone.
+- [ ] `sf_ratio` is an explanatory variable but is not in `vars_for_impute`, so rows with a missing SF ratio drop out of every model; confirm that is intended.
 
 ## Open questions
 

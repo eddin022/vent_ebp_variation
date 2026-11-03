@@ -26,6 +26,8 @@ output/
 output_no_share/
 output_to_box/
 intermediate_outputs/
+meetings/
+plans/
 
 # Lead-site-only pooled analysis — not shared with partner sites
 pooled_results.ipynb
@@ -63,3 +65,5 @@ Thumbs.db
 # Reference papers
 *.pdf
 preliminary_results/
+# Test scratch output
+tests/e2e/_work/
