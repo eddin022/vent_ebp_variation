@@ -229,17 +229,21 @@ def entry_gate(g, position, episodes, prone_rule='any_record', first_within_hour
 # ----------------------------------------------------------------------------------------------------------------
 # Covariates measured AT the day's first qualifying gas (not the daily minimum, which can come from after proning)
 # ----------------------------------------------------------------------------------------------------------------
-def covariates_at_gas(days, ph=None, pco2=None, spo2=None, lab_tolerance=pd.Timedelta('30 min'), spo2_tolerance=pd.Timedelta('1 hour')):
-    """Adds prone_ph, prone_pco2 (arterial values from the same draw: nearest within lab_tolerance of the gas) and prone_sf_ratio
-    (latest SpO2 at or before the gas within spo2_tolerance, divided by the FiO2 of the gas hour) to a qualifying_days() frame.
-    ph / pco2: HOSP, lab_dttm, value.  spo2: HOSP, spo2_dttm, spo2.  Missing stays NaN (the regression notebook imputes it)."""
+def covariates_at_gas(days, ph=None, pco2=None, spo2=None, weight=None, height=None, lab_tolerance=pd.Timedelta('30 min'),
+                      spo2_tolerance=pd.Timedelta('1 hour')):
+    """Adds prone_ph, prone_pco2 (arterial values from the same draw: the latest value AT OR BEFORE the gas, within lab_tolerance),
+    prone_sf_ratio (latest SpO2 at or before the gas within spo2_tolerance, divided by the FiO2 of the gas hour) and prone_bmi (latest
+    weight at or before the gas, no tolerance, over the patient's height) to a qualifying_days() frame. Nothing recorded after the gas is
+    ever used (11/03: a value after the gas can reflect proning, which is the outcome).
+    ph / pco2: HOSP, lab_dttm, value.  spo2: HOSP, spo2_dttm, spo2.  weight: HOSP, weight_dttm, weight_kg.  height: HOSP, height_cm.
+    Missing stays NaN (the regression notebook imputes it)."""
     d = days.sort_values('first_gas_dttm').copy()
     for name, tab, vcol, tcol in (('prone_ph', ph, 'value', 'lab_dttm'), ('prone_pco2', pco2, 'value', 'lab_dttm')):
         if tab is None or tab.empty:
             d[name] = np.nan
             continue
         r = tab[[HOSP, tcol, vcol]].sort_values(tcol).rename(columns={vcol: name})
-        d = pd.merge_asof(d, r, by=HOSP, left_on='first_gas_dttm', right_on=tcol, direction='nearest', tolerance=lab_tolerance).drop(columns=tcol)
+        d = pd.merge_asof(d, r, by=HOSP, left_on='first_gas_dttm', right_on=tcol, direction='backward', tolerance=lab_tolerance).drop(columns=tcol)
     if spo2 is None or spo2.empty:
         d['prone_sf_ratio'] = np.nan
     else:
@@ -247,6 +251,14 @@ def covariates_at_gas(days, ph=None, pco2=None, spo2=None, lab_tolerance=pd.Time
         d = pd.merge_asof(d, s, by=HOSP, left_on='first_gas_dttm', right_on='spo2_dttm', direction='backward', tolerance=spo2_tolerance)
         d['prone_sf_ratio'] = d['spo2'] / d['fio2_first']
         d = d.drop(columns=['spo2', 'spo2_dttm'])
+    if weight is None or weight.empty or height is None or height.empty:
+        d['prone_bmi'] = np.nan
+    else:
+        w = weight[[HOSP, 'weight_dttm', 'weight_kg']].sort_values('weight_dttm')
+        d = pd.merge_asof(d, w, by=HOSP, left_on='first_gas_dttm', right_on='weight_dttm', direction='backward')
+        d = d.merge(height[[HOSP, 'height_cm']].drop_duplicates(HOSP), on=HOSP, how='left')
+        d['prone_bmi'] = (d['weight_kg'] / (d['height_cm'] / 100) ** 2).round(2)
+        d = d.drop(columns=['weight_kg', 'weight_dttm', 'height_cm'])
     return d.reset_index(drop=True)
 
 

@@ -253,7 +253,7 @@ def test_gas_exactly_at_midnight_belongs_to_the_new_day_and_is_outside_window():
 def test_covariates_are_taken_at_the_first_gas_not_the_daily_minimum():
     p = pos([(t(1, '06:00'), 'not_prone')])
     g, eps, d = run(gas([(t(1, '10:00'), 100), (t(1, '15:00'), 90)], fio2=0.8), p)
-    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:05'), value=7.31),
+    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:00'), value=7.31),         # same draw as the gas
                        dict(hospitalizations_joined_id='A', lab_dttm=t(1, '20:00'), value=7.05)])      # later, after proning: must not be used
     pco2 = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '09:50'), value=48.0)])
     spo2 = pd.DataFrame([dict(hospitalizations_joined_id='A', spo2_dttm=t(1, '09:30'), spo2=92.0),
@@ -262,10 +262,33 @@ def test_covariates_are_taken_at_the_first_gas_not_the_daily_minimum():
     assert out['prone_ph'] == 7.31 and out['prone_pco2'] == 48.0
     assert abs(out['prone_sf_ratio'] - 92.0 / 0.8) < 1e-9
 
+def test_covariates_never_use_a_value_recorded_after_the_gas():
+    # 11/03: nothing after the gas may enter, however close. Before, a pH 5 minutes AFTER the gas was the 'nearest' and was used.
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    g, eps, d = run(gas([(t(1, '10:00'), 100)], fio2=0.8), p)
+    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '09:40'), value=7.28),
+                       dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:05'), value=7.05)])      # 5 min after: closer, but must not be used
+    pco2 = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:01'), value=61.0)])     # only value is 1 min after: NaN
+    out = pdy.covariates_at_gas(d, ph, pco2, None).iloc[0]
+    assert out['prone_ph'] == 7.28
+    assert np.isnan(out['prone_pco2'])
+
+def test_bmi_uses_the_latest_weight_at_or_before_the_gas():
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
+    w = pd.DataFrame([dict(hospitalizations_joined_id='A', weight_dttm=t(0, '12:00'), weight_kg=100.0),
+                      dict(hospitalizations_joined_id='A', weight_dttm=t(1, '10:00'), weight_kg=90.0),     # exactly at the gas: allowed
+                      dict(hospitalizations_joined_id='A', weight_dttm=t(1, '10:01'), weight_kg=60.0)])    # after the gas: must not be used
+    h = pd.DataFrame([dict(hospitalizations_joined_id='A', height_cm=180.0)])
+    out = pdy.covariates_at_gas(d, None, None, None, w, h).iloc[0]
+    assert abs(out['prone_bmi'] - round(90.0 / 1.8 ** 2, 2)) < 1e-9
+    only_later = w[w['weight_dttm'] > t(1, '10:00')]
+    assert np.isnan(pdy.covariates_at_gas(d, None, None, None, only_later, h).iloc[0]['prone_bmi'])
+
 def test_covariates_missing_outside_tolerance_stay_nan():
     p = pos([(t(1, '06:00'), 'not_prone')])
     g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
-    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:31'), value=7.31)])
+    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '09:29'), value=7.31)])         # more than 30 min before
     spo2 = pd.DataFrame([dict(hospitalizations_joined_id='A', spo2_dttm=t(1, '08:59'), spo2=92.0)])      # more than 1 h before
     out = pdy.covariates_at_gas(d, ph, None, spo2).iloc[0]
     assert np.isnan(out['prone_ph']) and np.isnan(out['prone_pco2']) and np.isnan(out['prone_sf_ratio'])

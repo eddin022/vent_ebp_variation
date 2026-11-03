@@ -8,7 +8,7 @@ Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md)
 - [x] Prone covariates (pH, pCO2, SF ratio, hospital, ICU type) measured at the day's first qualifying gas; prone sample imputed on its own.
 - [x] Tracheostomy: every day from a hospitalization's first tracheostomy record on is removed (was: only days whose anchor record was flagged).
 - [x] SBT credit: any PS/CPAP/T-piece record after eligibility with no paralytic in the 2 h before; no 30 min hold; extubated with no trial is credited. PS <= 8 / PEEP <= 8 limits are a switch with both versions always built.
-- [x] Attending entry: the global 25 day-one patient filter is removed; every model uses its own opportunity days (`MIN_PROVIDER_OPPORTUNITY_DAYS = 10`).
+- [x] Attending entry (Nick, 11/03): **both** rules apply. The base rule (>= 25 day-one patients, in the wrangler `data` cell) is kept, and each model additionally requires `MIN_PROVIDER_OPPORTUNITY_DAYS = 10` days of its own opportunity. (I had removed the base rule earlier on 11/03; restored.)
 - [x] First-eligible-day sensitivity (SBT, SUP, hypoglycemia, hyperglycemia); SBT refit with the other PS/PEEP definition.
 - [x] Counts for Wednesday: `prone_timing_counts.csv` (afternoon gases, pronings between midnight and 06:00), `sbt_flowchart_counts.csv` (days that flip if the limits are dropped, eligible days with no daily row).
 - [x] Hand-built tests: `tests/test_sbt_view.py` runs the notebook's SBT SQL on small cases; entry-gate, covariate-at-gas and timing cases added to `tests/test_prone_day.py`.
@@ -37,9 +37,9 @@ Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md)
 
 ## Waiting on a decision
 
-- [ ] **Nick (`ask_nick.md` #12):** keep a base rule of 25 day-one patients per attending on top of the model minimums, drop it (current), or count distinct patients? Optional safeguard: per-model sensitivity with attendings who have at least 25 distinct patients.
+- [x] **Nick (`ask_nick.md` #12): settled, keep the base 25 day-one rule on top of the 10 opportunity days.** Optional: per-model sensitivity with attendings who have at least 25 distinct patients.
 - [x] **Q6 (Nick): settled 11/03, option B** (`PRONE_ENTRY_PRONE_RULE = 'any_record'`).
-- [ ] **Wednesday 11/05:** (1) prone credit window for afternoon gases (read `prone_timing_counts.csv`), (2) SBT PS <= 8 / PEEP <= 8 limits keep or drop (read `sbt_flowchart_counts.csv` and the SBT limits sensitivity), (3) is 10 opportunity days the right attending minimum now that the 25 day-one rule is gone, (4) eligible SBT days with no daily row (extubated before 14:00), (5) comfort-care extubations get SBT credit.
+- [ ] **Wednesday 11/05:** (1) prone credit window for afternoon gases (read `prone_timing_counts.csv`), (2) SBT PS <= 8 / PEEP <= 8 limits keep or drop (read `sbt_flowchart_counts.csv` and the SBT limits sensitivity), (3) is 10 opportunity days still the right per-model minimum on top of the base 25 rule, (4) eligible SBT days with no daily row (extubated before 14:00), (5) comfort-care extubations get SBT credit.
 - [ ] Once-daily SUP dosing in the hour 48-72 window (look at `13_sup_dosing.csv` and the 36 h-lookback diagnostic first), and whether held / not-given doses should be excluded from the SUP view.
 - [ ] SBT: a CPAP row with a blank pressure-support value fails the `PS <= 8` limit but counts without the limits; resolved by the Wednesday limits decision.
 - [x] **Day-one attending for prone: settled 11/02.** Day one is credited to the attending 5 h after intubation, as for every daily EBP; later days use the 14:00 attending. This is what the code already does (no change). The old "14:00 attending owns the whole day" wording was corrected in the docs.

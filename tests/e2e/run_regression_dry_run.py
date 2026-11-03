@@ -47,8 +47,8 @@ for p in ['prone', 'sbt', 'sup', 'hypo', 'hyper']:
         R.append('owd <- setwd(tempdir()); dir.create("intermediate_outputs", showWarnings = FALSE)')
         R.append(S('saveRDS(list(data = lapply(hypo_data'))
         R.append('stopifnot(file.exists("intermediate_outputs/hypo_data_for_refit.rds")); file.copy("intermediate_outputs/hypo_data_for_refit.rds", "%s", overwrite = TRUE); setwd(owd); cat("refit export ok\\n")' % os.path.join(HERE, '_work', 'hypo_data_for_refit.rds').replace('\\', '/'))
-    R.append(S({'prone': 'prone_wide_data <- as.mitml.list(', 'sbt': '# SBT sensitivity: added hospitalization',
-                'sup': '# SUP sensitivities.', 'hypo': '# Hypoglycemia sensitivity: added hospitalization',
+    R.append(S({'prone': 'prone_wide_data <- as.mitml.list(', 'sbt': '# SBT sensitivities.',
+                'sup': '# SUP sensitivities.', 'hypo': '# Hypoglycemia sensitivities.',
                 'hyper': '# Hyperglycemia sensitivities.'}[p]))
 R.append('''
 prone_tab <- create_fe_table(fe_df = prone_fe, title = "x", output_file = file.path(tempdir(), "t.html"), reference_rows = prone_reference_rows); cat("FE table ok\\n")
