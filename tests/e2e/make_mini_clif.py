@@ -19,31 +19,49 @@ for k in range(1,N+1):
     pat.append(dict(mdm_link_id=pid,sex_category=rng.choice(['Female','Male']),language_category='English',race_category=rng.choice(['White','Black or African American','Other'],p=[.7,.2,.1]),ethnicity_category='Non-Hispanic',death_dttm=pd.NaT,birth_date=pd.Timestamp('1950-01-01')))
     adt.append(dict(hospitalizations_joined_id=h,in_dttm=t0-pd.Timedelta(hours=6),out_dttm=t0+pd.Timedelta(hours=hrs+50),location_category='icu',location_type=rng.choice(['medical_icu','cardiac_icu','surgical_icu'],p=[.5,.2,.3]),hospital_id='H1'))
     hid=str(rng.choice(['H1','H2','H3'],p=[.5,.3,.2]))
+    hid_late=str(rng.choice(['H1','H2','H3'])) if rng.random()<.25 else hid       # stitched stay: moves hospital after hour 30
+    trach_start=rng.random()<.03                                                   # tracheostomy already present at vent start
+    trach_at=None if trach_start else (t0+pd.Timedelta(hours=int(rng.integers(36,hrs-4))) if rng.random()<.10 and hrs>45 else None)
+    if rng.random()<.15:                                                           # procedural location shortly before the first qualifying gas
+        adt.append(dict(hospitalizations_joined_id=h,in_dttm=t0-pd.Timedelta(hours=10),out_dttm=t0-pd.Timedelta(hours=8),location_category='procedural',location_type=None,hospital_id='H1'))
     days=sorted({t.tz_convert(TZ).normalize() for t in times})
     day_prov={d:int(rng.integers(0,NP)) for d in days}
     psdays={d for d in days[1:] if rng.random()<.4}      # pressure-support days with no set tidal volume
+    aclow={d for d in days[1:] if d not in psdays and rng.random()<.35}   # low FiO2/PEEP on a volume mode: SBT-eligible but no charted trial
     ps_val={d:(5. if rng.random()<plogis(.3+eff_sbt[day_prov[d]]) else 14.) for d in days}   # low support (SBT-like) vs higher support
     pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,position_category='not_prone'))
-    for t in times:
-        loc=t.tz_convert(TZ); dn=loc.normalize(); ps=dn in psdays
-        resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=t,device_category='IMV',tracheostomy=0,tidal_volume_set=np.nan if ps else 450.0,tidal_volume_obs=480.0,fio2_set=.4 if ps else .8,peep_set=5. if ps else 8.,
+    for n_t,t in enumerate(times):
+        loc=t.tz_convert(TZ); dn=loc.normalize(); ps=dn in psdays; low=ps or (dn in aclow)
+        trach_flag=1 if (trach_start or (trach_at is not None and t>=trach_at and rng.random()<.5)) else 0     # sparse flag after the trach: not every row carries it
+        resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=t,device_category='IMV',tracheostomy=trach_flag,tidal_volume_set=np.nan if ps else 450.0,tidal_volume_obs=480.0,fio2_set=.4 if low else .8,peep_set=5. if low else 8.,
                          mode_category='pressure support/cpap' if ps else 'assist control-volume control',mode_name='ps' if ps else 'ac/vc',pressure_support_set=ps_val[dn] if ps else np.nan))
-        hourly.append(dict(hospitalizations_joined_id=h,recorded_date=loc.date(),recorded_hour=loc.hour,device_category='imv',vent_episode_id='1',vent_episode_duration_hours=float(hrs),location_category='icu',ibw=60.,hospital_id=hid,fio2_set=.4 if ps else .8,peep_set=5. if ps else 8.))
+        hourly.append(dict(hospitalizations_joined_id=h,recorded_date=loc.date(),recorded_hour=loc.hour,device_category='imv',vent_episode_id='1',vent_episode_duration_hours=float(hrs),location_category='icu',ibw=60.,hospital_id=hid if n_t<30 else hid_late,fio2_set=.4 if low else .8,peep_set=5. if low else 8.))
         pidx=day_prov.get(dn,0)
         prov.append(dict(hospitalizations_joined_id=h,hospitalization_id=h+'_1',recorded_date=loc.date(),recorded_hour=loc.hour,prov_npi_shifted='P1' if loc.hour<12 else f'Q{pidx}',prov_name_shifted='n',prov_spec_shifted='pulm'))
+    if rng.random()<.8 and not trach_start and trach_at is None:         # extubated to a nasal cannula within the hour after the last IMV record
+        resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=times[-1]+pd.Timedelta(hours=1),device_category='Nasal Cannula',tracheostomy=0,tidal_volume_set=np.nan,tidal_volume_obs=np.nan,fio2_set=.4,peep_set=np.nan,mode_category=None,mode_name=None,pressure_support_set=np.nan))
     for d in days:
         pidx=day_prov[d]
         po2=80. if (d-days[0]).days<3 else 160.     # PF 100 on the first three days (FiO2 .8 days), else PF 200
-        labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=10),lab_category='po2_arterial',lab_value_numeric=po2,reference_unit='mmHg'))
+        gh=15 if rng.random()<.25 else 10             # a quarter of the gases are drawn in the afternoon (short clock to midnight)
+        labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=gh),lab_category='po2_arterial',lab_value_numeric=po2,reference_unit='mmHg'))
         labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=6),lab_category='ph_arterial',lab_value_numeric=float(rng.normal(7.33,.06)),reference_unit=''))
         labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=6),lab_category='pco2_arterial',lab_value_numeric=float(rng.normal(45,9)),reference_unit='mmHg'))
+        ph_gas=float(np.clip(rng.normal(7.33,.05),7.25,7.42))       # values AT the gas ...
+        labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=gh),lab_category='ph_arterial',lab_value_numeric=ph_gas,reference_unit=''))
+        labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=gh),lab_category='pco2_arterial',lab_value_numeric=float(rng.normal(48,6)),reference_unit='mmHg'))
+        labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=21),lab_category='ph_arterial',lab_value_numeric=ph_gas-0.1-abs(float(rng.normal(0,.04))),reference_unit=''))   # ... and a LOWER one hours later (the daily minimum): the at-gas value must win
+        vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=gh-0.25),vital_category='spo2',vital_value=float(round(rng.normal(93,2)))))
         for hh in (7,13,19):
             labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=hh),lab_category='glucose_serum',lab_value_numeric=float(max(30,rng.normal(150+40*eff_glu[pidx],45))),reference_unit='mg/dL'))
         vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=9),vital_category='spo2',vital_value=float(rng.normal(94,2))))
         if rng.random()<plogis(.2+eff_sup[pidx]) :
             medi.append(dict(hospitalizations_joined_id=h,admin_dttm=d+pd.Timedelta(hours=int(rng.integers(6,22))),med_category='pantoprazole',med_group='ppi',med_dose='40',mar_action_category='given'))
         if rng.random()<plogis(-1.2+eff_prone[pidx]) and (d-days[0]).days<4:     # proned at 11:00 after the 10:00 gas, supine again 20:00
-            pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=11),position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=20),position_category='not_prone'))
+            if rng.random()<.12:      # proned just after midnight (00:10 next day): a ding under the midnight rule, a credit if the window ran to 06:00
+                pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(days=1,minutes=10),position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(days=1,hours=9),position_category='not_prone'))
+            else:
+                pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=gh+1),position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=gh+10),position_category='not_prone'))
     vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,vital_category='height_cm',vital_value=float(rng.normal(170,9)))); vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,vital_category='weight_kg',vital_value=float(rng.normal(82,18))))
     micro.append(dict(patient_id=pid,collect_dttm=t0,organism_category='influenza',result_category='not detected'))
 def w(rows,name): pd.DataFrame(rows).to_parquet(f'{OUT}/{name}.parquet')

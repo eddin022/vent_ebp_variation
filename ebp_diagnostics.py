@@ -254,7 +254,7 @@ _USED_COLUMNS = set([HOSP_KEY, DATE_KEY, PROVIDER_KEY, 'mdm_link_id', 'hospital_
                      'vent_episode_duration_hours', 'hypoglycemia', 'hyperglycemia', 'glucose_n_readings',
                      'glucose_twa', 'glucose_covered_hours', 'prone_position', 'paralytic_meds', 'pf_ratio_paired_min',
                      'vent_fio2_max', 'vent_peep_max', 'prone_opportunity', 'prone_credit', 'prone_cohort_entry', 'prone_day_one',
-                     'prone_day_complete', 'prone_entry_sustained', 'prone_entry_proned24', 'sup72_eligible', 'sup72_outcome',
+                     'prone_day_complete', 'prone_entry_sustained', 'prone_entry_proned24', 'prone_entry_procedural', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sup72_eligible', 'sup72_outcome',
                      'on_or_after_first_glucose_le180', 'ever_glucose_le180']) | set(CONTINUOUS_COLUMNS) | set(MISSINGNESS_COLUMNS)
 
 
@@ -492,6 +492,13 @@ def table_integrity(df, constants):
           lambda: df['sbt_eligible'].isna() | df['sbt_performed'].isna())
     check('sbt_performed_implies_eligible', 'sbt_performed is TRUE only on sbt_eligible days',
           ['sbt_eligible', 'sbt_performed'], lambda: _bool(df['sbt_performed']) & ~_bool(df['sbt_eligible']))
+    if 'sbt_performed_with_limits' in df.columns and 'sbt_performed_without_limits' in df.columns:
+        check('sbt_limits_version_nested', 'sbt_performed_with_limits TRUE implies sbt_performed_without_limits TRUE (dropping the limits can only add credit)',
+              ['sbt_performed_with_limits', 'sbt_performed_without_limits'],
+              lambda: _bool(df['sbt_performed_with_limits']) & ~_bool(df['sbt_performed_without_limits']))
+    if 'prone_entry_procedural' in df.columns:
+        check('prone_procedural_excluded', 'a hospitalization flagged with a procedural location before its first qualifying gas never enters the prone cohort',
+              ['prone_entry_procedural', 'prone_cohort_entry'], lambda: _bool(df['prone_entry_procedural']) & _bool(df['prone_cohort_entry']))
     check('hypoglycemia_has_reading', 'hypoglycemia TRUE only on days with >= 1 glucose reading '
           '(violation suggests the date/time-zone differs between the hypoglycemia and hyperglycemia views)',
           ['hypoglycemia', 'glucose_n_readings'],

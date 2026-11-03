@@ -12,7 +12,7 @@ Flowchart and decisions: `plans/261029_plan.md`. Logic: `prone_day.py` (unit tes
 | Physiology | PaO2:FiO2 <= 150, FiO2 >= 60%, PEEP >= 5 | Identical thresholds (PF inclusive of 150), taken from an individual arterial gas and the hourly vent row of the draw hour |
 | Model | Mixed-effects logistic, random attending intercept | `glmer` binomial, random intercept `prov_npi_shifted`, MICE and Rubin's Rules |
 | Provider metrics | Median OR, caterpillar plot of risk/reliability-adjusted rates | MOR, ICC, provider AORs, pooled risk- and reliability-adjusted rates and caterpillar plot |
-| Eligibility | Sustained hypoxemia: a qualifying measurement 0-36 h and another 36-72 h after intubation, or a single one with proning within 24 h | The same rule, applied once per patient as the day-one entry gate |
+| Eligibility | First qualifying gas within 36 h of intubation, then a second 12-24 h after the first; proned within 24 h of the first gas also qualifies. Excluded: tracheostomy at vent start, procedural location in the 48 h before meeting criteria | The same windows, applied once per patient as the day-one entry gate (settled 11/03, matched to Anna's paper) |
 
 ## 2. Definitions
 
@@ -20,25 +20,25 @@ Flowchart and decisions: `plans/261029_plan.md`. Logic: `prone_day.py` (unit tes
 2. **Prone-opportunity day.** A local calendar date with at least one qualifying gas, that exists in the daily table (day 1 = 5 h after intubation, later days = first IMV record at or after 14:00). A day spent prone with no supine qualifying gas is not an opportunity (no row in the model).
 3. **Provider.** The attending the daily table already attributes to the day (provider at the anchor record's hour; day one is the 5 h attending as for every daily EBP, later days the 14:00 attending, who owns the whole day, evening included; the night team is treated as pseudo-random).
 4. **Credit and ding.** Credit: a new prone episode starts after the day's *first* qualifying supine gas and before midnight (so a patient proned in the morning, flipped supine, with a qualifying gas and proned again earns credit for that day's attending). Ding: no such episode. An episode starts at a `prone` record whose previous record is `not_prone`; any supine record splits episodes. `prone_n_gases_after_start` counts credited days that still have a supine qualifying gas after the prone start, so the first-gas rule can be audited.
-5. **Day-one entry gate (patient level).** Using gases that meet the physiology alone (any hour, prone or supine) within 72 h of intubation (first IMV record): *sustained* = one in hours [0, 36) and one in [36, 72); or *proned within 24 h* of the first such gas. "Proned" is a switch (`PRONE_ENTRY_PRONE_RULE`): `any_record` (default, option B: any prone record in [gas, gas + 24 h], including a patient already prone at the gas) or `new_start` (option A). **Waiting on Nick** (ask_nick.md #11). Patients who fail both are dropped with all their days. The gate looks ahead to hour 72, which follows Barker's definition and is stated in the Methods.
+5. **Day-one entry gate (patient level; Anna's windows, settled 11/03).** Using gases that meet the physiology alone (any hour, prone or supine) after intubation (first IMV record): the **first** such gas must be within 36 h of intubation (hours [0, 36)). Then *sustained* = a second such gas 12 to 24 h after the first (both ends inclusive), or *proned within 24 h* of the first gas. Both paths need the first gas inside 36 h. "Proned" is Q6, settled by Nick as option B (`PRONE_ENTRY_PRONE_RULE = 'any_record'`): any prone record in [gas, gas + 24 h], including a patient already prone at the gas; `new_start` (option A) remains only as a switch. Excluded at the gate: a procedural ADT stay (`location_category = 'procedural'`) overlapping the 48 h before the first qualifying gas (an interval touching the window start counts). A tracheostomy at vent start is excluded upstream: every day from the date of a hospitalization's first tracheostomy record on is removed from the daily table, so those hospitalizations never reach the gate. Patients who fail are dropped with all their days. The gate looks ahead (a second gas up to 24 h after the first), which follows Anna's definition and is stated in the Methods.
 6. **Day one** (`prone_day_one`) is each hospitalization's first opportunity day; restricting to it is the Barker-style one-row-per-patient sensitivity.
 
 ## 3. Wrangler outputs (columns on the daily table)
 
-`prone_opportunity`, `prone_credit`, `prone_hours_to_prone`, `prone_n_gases`, `prone_pf_ratio`, `prone_fio2`, `prone_peep`, `prone_hours_since_intubation`, `prone_n_gases_after_start`, `prone_day_one`, `prone_day_complete` (rest of the local day observed: vent episode, ECMO, discharge and death did not cut it short; death is compared by date because CLIF `death_dttm` is 00:00 of the death day), `prone_opportunity_wide` / `prone_credit_wide` (07:00-19:00 window), `prone_entry_sustained`, `prone_entry_proned24`, `prone_cohort_entry`, and the descriptive `prone_position` (any prone record that day). Flow counts go to `output_to_box/prone_flowchart_counts.csv`.
+`prone_opportunity`, `prone_credit`, `prone_hours_to_prone`, `prone_n_gases`, `prone_pf_ratio`, `prone_fio2`, `prone_peep`, `prone_hours_since_intubation`, `prone_n_gases_after_start`, `prone_day_one`, `prone_entry_first_in_window`, `prone_entry_procedural`, `prone_ph`, `prone_pco2`, `prone_sf_ratio`, `prone_icu_type`, `prone_hospital_id` (the last five at the day's first qualifying gas), `prone_day_complete` (rest of the local day observed: vent episode, ECMO, discharge and death did not cut it short; death is compared by date because CLIF `death_dttm` is 00:00 of the death day), `prone_opportunity_wide` / `prone_credit_wide` (07:00-19:00 window), `prone_entry_sustained`, `prone_entry_proned24`, `prone_cohort_entry`, and the descriptive `prone_position` (any prone record that day). Flow counts go to `output_to_box/prone_flowchart_counts.csv`.
 
 ## 4. Regression
 
-Section "Prone model" of `vent_ebp_regressions.ipynb`. Sample: `prone_opportunity & prone_cohort_entry`, admissions from 2014 on (reference 2014), then attendings with at least 10 opportunity days (this is Table 1B's sample). Outcome `prone_credit` (TRUE = adherent). Adjustment set: age, race, sex, admission year, Elixhauser, hospital, ICU type, BMI, SF ratio, pCO2, pH, LAPS2. Random intercept on the attending; `ards_eligible` is not used anywhere in the primary model (not a filter, covariate or imputation variable).
+Section "Prone model" of `vent_ebp_regressions.ipynb`. Sample: `prone_opportunity & prone_cohort_entry`, admissions from 2014 on (reference 2014), then attendings with at least 10 opportunity days (`MIN_PROVIDER_OPPORTUNITY_DAYS`, the same constant for every model; the old global 25 day-one patient rule is gone) (this is Table 1B's sample). Outcome `prone_credit` (TRUE = adherent). Adjustment set: age, race, sex, admission year, Elixhauser, hospital, ICU type, BMI, SF ratio, pCO2, pH, LAPS2; hospital, ICU type, SF ratio, pCO2 and pH are measured at the day's first qualifying gas (PF is the gate only, never a covariate). They exist only on opportunity days, so the prone sample is imputed on its own (second MICE run, same variables plus SF ratio). Random intercept on the attending; `ards_eligible` is not used anywhere in the primary model (not a filter, covariate or imputation variable).
 
 Sensitivity analyses (one list, `run_sensitivities`): ARDS classifier (days on or after `t_enrollment`), day one only, gas window 07:00-19:00, complete days only, first 72 h after intubation, attendings with >= 50 days, and an added hospitalization random intercept crossed with the attending.
 
 ## 5. Statistical considerations
 
 - Repeated days within a hospitalization violate independence; the primary model keeps the attending-only intercept. The crossed hospitalization sensitivity is checked in `tests/crossed_random_effects_check.R`. In the earlier event-level run it pulled the MOR down sharply and the printed ICC implied a hospitalization variance far above what clusters of about two opportunities can identify, so interpret it with care.
-- Imputation runs once for all daily outcomes, without an outcome in the imputation model, and filters apply afterwards (differs from the archived trigger regression).
+- The other four models share one imputation without an outcome in the imputation model, filters applied afterwards. Prone is imputed on its own sample because its covariates are measured at the gas.
 - Provider AOR intervals use the conditional variance of the random effects and ignore uncertainty in the fixed effects and the variance component; the MOR CI is a delta-method Wald interval (todo.md).
-- Day-level covariates are daily values (a daily minimum pH can include values after proning). As-of-gas covariates are an option if a reviewer asks.
+- Covariates are measured at the first qualifying gas (settled 11/03), so a pH from after proning cannot enter. Arterial pH and pCO2 come from the same draw (nearest within 30 min); a value that is missing is imputed.
 
 ## 6. Validation
 
@@ -46,14 +46,15 @@ Sensitivity analyses (one list, `run_sensitivities`): ARDS classifier (days on o
 
 ## 7. Decisions
 
-Settled 11/02 (plan section 3): PF <= 150; gas window [07:00, 17:00); first-gas rule; credit to midnight; every IMV day after day one, no tidal-volume requirement; same adjustment set plus ICU type in all models; day-one sustained check uses any-hour gases (closest to Barker); ARDS is a sensitivity analysis only. **Open:** Q6 (what counts as proned in the 24 h exception; default option B) for Nick.
+Settled 11/02 (plan section 3): PF <= 150; gas window [07:00, 17:00); first-gas rule; credit to midnight; every IMV day after day one, no tidal-volume requirement; same adjustment set plus ICU type in all models; day-one sustained check uses any-hour gases (closest to Barker); ARDS is a sensitivity analysis only. Settled 11/03: Q6 option B; Anna's gate windows (first gas within 36 h, second 12-24 h later, proned within 24 h of the first), procedural exclusion, covariates and hospital at the gas, episode gap kept, SF ratio kept as adjuster with PF as gate only. **Open (Wednesday):** the credit window for afternoon gases (counts are printed by the wrangler).
 
 ## 8. Known limitations
 
 - The starter cohort requires a first IMV episode of at least 24 h (ask_nick.md #6); Barker had no such requirement.
-- The day-one gate uses future information (a gas up to hour 72 decides whether day one counts); this follows Barker.
+- The day-one gate uses future information (a second gas up to 24 h after the first decides whether day one counts); this follows Anna.
+- Credit window: a 16:00 gas has about 8 h until midnight, an 08:00 gas about 16 h, and in a 16:00 gas / 00:10 prone case the next day's attending gets the credit. The rule is unchanged pending Wednesday; `prone_timing_counts.csv` gives the number of opportunity days with the first gas at or after noon, the credit rate by hour of the first gas and the number of pronings between midnight and 06:00.
 - Supine relies on the latest earlier position record regardless of its age. PaO2 outliers are not screened. Awake proning after extubation counts if it starts the same day.
-- The hospital covariate is the encounter's first hospital (ask_nick.md #8).
+- The hospital covariate is the hospital where the gas was drawn (settled 11/03); the wrangler counts days on which it differs from the encounter's first hospital.
 - Daylight saving: gas times are naive local wall-clock; the credit window (to midnight) is 23 or 25 elapsed hours on the two DST days.
 
 ## 9. Benchmark: Barker et al. (the paper this adapts)
@@ -74,7 +75,7 @@ Barker AK, Harlan EA, Kerlin MP, Valley TS, Sjoding MW. Role of attending practi
 **Where this project differs (check before writing the Methods/Discussion):**
 - Unit of analysis: provider-hospitalization-day (a day with a qualifying supine daytime gas) instead of one row per patient. The day-one-only analysis is a built-in sensitivity that reduces to one row per patient, as Barker.
 - Multi-hospital CLIF data, hourly provider table (the anchor-hour attending owns the day) instead of the attending from notes, no critical-care-training filter.
-- Entry: Barker's sustained-hypoxemia definition is applied once per patient at day one (see section 2), with the proned-within-24-h exception.
+- Entry: Anna's windows are applied once per patient at day one (see section 2): first qualifying gas within 36 h of intubation, then a second 12-24 h later, or proned within 24 h of the first gas; procedural location in the prior 48 h excluded. Barker's 0-36 h / 36-72 h windows are not used.
 - ARDS: Barker's sensitivity cohort uses *clinical-note documentation* on the criteria day; ours uses the external PROSEVA-style classifier (`ards_eligible`, days on or after `t_enrollment`) and the primary analysis does not use it at all.
 - Credit: a new prone episode after the day's first qualifying supine gas and before midnight; there is no second-attending credit (she counts a placement by a different attending inside the window).
 - Covariates: ours add sex, race, admit year, hospital, ICU type, Elixhauser, SF ratio, pCO2, pH, LAPS2; ours drop COVID, code status, vasopressor level and PF (PF is the inclusion criterion). Code status was her strongest non-COVID predictor, so omitting it is a likely reviewer comment.

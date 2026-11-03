@@ -101,20 +101,56 @@ def gate(rows, position, **kw):
 
 def test_sustained_via_any_hour_gases():
     p = pos([(t(0, '00:00'), 'not_prone')])
-    r = gate([(t(0, '20:00'), 100), (t(2, '02:00'), 100)], p)             # hour 20 and hour 50, both outside daytime
-    assert r['prone_entry_sustained'] and r['prone_cohort_entry']
+    r = gate([(t(0, '20:00'), 100), (t(1, '16:00'), 100)], p)             # hour 20 and hour 40 (20 h later), both outside daytime
+    assert r['prone_entry_first_in_window'] and r['prone_entry_sustained'] and r['prone_cohort_entry']
 
-def test_sustained_needs_both_windows():
+def test_second_gas_must_be_12_to_24_h_after_the_first():
     p = pos([(t(0, '00:00'), 'not_prone')])
-    assert not gate([(t(0, '10:00'), 100), (t(0, '20:00'), 100)], p)['prone_entry_sustained']   # both in 0-36
-    assert not gate([(t(1, '14:00'), 100), (t(3, '01:00'), 100)], p)['prone_entry_sustained']   # hour 38 and hour 73
-    assert gate([(t(1, '11:59'), 100), (t(1, '12:00'), 100)], p)['prone_entry_sustained']       # hour 35:59 and 36:00
+    ok = lambda second: gate([(t(0, '10:00'), 100), (second, 100)], p)['prone_entry_sustained']
+    assert not ok(t(0, '21:59'))          # 11 h 59 min later: too soon
+    assert ok(t(0, '22:00'))              # exactly 12 h: in (inclusive)
+    assert ok(t(1, '10:00'))              # exactly 24 h: in (inclusive)
+    assert not ok(t(1, '10:01'))          # 24 h 1 min: too late
+
+def test_first_gas_must_be_within_36_h_of_intubation():
+    p = pos([(t(0, '00:00'), 'not_prone')])
+    assert gate([(t(1, '11:59'), 100), (t(2, '11:59'), 100)], p)['prone_entry_sustained']          # first at hour 35:59
+    r = gate([(t(1, '12:00'), 100), (t(2, '12:00'), 100)], p)                                         # first at hour 36:00
+    assert not r['prone_entry_first_in_window'] and not r['prone_entry_sustained'] and not r['prone_cohort_entry']
+
+def test_a_late_second_pair_does_not_rescue_a_late_first_gas():
+    # the FIRST qualifying gas (hour 40) decides the window; hours 40 and 60 would be a valid pair but the first is outside 36 h
+    p = pos([(t(0, '00:00'), 'not_prone')])
+    assert not gate([(t(1, '16:00'), 100), (t(2, '12:00'), 100)], p)['prone_cohort_entry']
+
+def test_second_gas_is_not_capped_at_72_h():
+    p = pos([(t(0, '00:00'), 'not_prone')])
+    assert gate([(t(1, '11:00'), 100), (t(2, '10:00'), 100)], p)['prone_entry_sustained']          # hour 35 then hour 58; fine
+    assert gate([(t(1, '10:00'), 100), (t(2, '09:00'), 100)], p)['prone_entry_sustained']
 
 def test_proned_within_24h_exception():
     p = pos([(t(0, '00:00'), 'not_prone'), (t(0, '20:00'), 'prone')])
     for rule in ('any_record', 'new_start'):
         r = gate([(t(0, '10:00'), 100)], p, prone_rule=rule)
         assert r['prone_entry_proned24'] and r['prone_cohort_entry'] and not r['prone_entry_sustained']
+
+def test_proned_exception_also_needs_the_first_gas_within_36_h():
+    p = pos([(t(0, '00:00'), 'not_prone'), (t(2, '08:00'), 'prone')])
+    r = gate([(t(1, '20:00'), 100)], p)                                   # first gas at hour 44, proned 12 h later
+    assert not r['prone_entry_proned24'] and not r['prone_cohort_entry']
+
+def test_procedural_stay_in_the_48_h_before_the_first_gas_excludes():
+    p = pos([(t(0, '00:00'), 'not_prone')])
+    rows = [(t(0, '20:00'), 100), (t(1, '16:00'), 100)]                   # first gas 20:00 day 0, sustained
+    proc = lambda a, b: pd.DataFrame([dict(hospitalizations_joined_id='A', in_dttm=a, out_dttm=b)])
+    assert gate(rows, p, procedural=proc(t(-1, '22:00'), t(-1, '23:00')))['prone_entry_procedural']      # 22 h before the gas
+    assert gate(rows, p, procedural=proc(t(-2, '19:00'), t(-2, '20:00')))['prone_entry_procedural']      # ends exactly 48 h before: inside (inclusive)
+    assert not gate(rows, p, procedural=proc(t(-2, '19:00'), t(-2, '19:59')))['prone_entry_procedural']  # ended 48 h 1 min before
+    assert gate(rows, p, procedural=proc(t(-3), t(0, '19:00')))['prone_entry_procedural']                # stay spans the window start
+    assert not gate(rows, p, procedural=proc(t(0, '20:01'), t(0, '23:00')))['prone_entry_procedural']    # starts after the gas
+    r = gate(rows, p, procedural=proc(t(-1, '22:00'), t(-1, '23:00')))
+    assert r['prone_entry_sustained'] and not r['prone_cohort_entry']                                    # physiology passes, procedural vetoes
+    assert not gate(rows, p, procedural=proc(t(-1, '22:00'), t(-1, '23:00')).assign(hospitalizations_joined_id='B'))['prone_entry_procedural']
 
 def test_never_proned_single_gas_is_dropped():
     r = gate([(t(0, '10:00'), 100)], pos([(t(0, '00:00'), 'not_prone')]))
@@ -129,10 +165,6 @@ def test_prone_ended_before_gas_does_not_count_under_either_rule():
     p = pos([(t(0, '02:00'), 'prone'), (t(0, '05:00'), 'not_prone')])
     for rule in ('any_record', 'new_start'):
         assert not gate([(t(0, '10:00'), 100)], p, prone_rule=rule)['prone_entry_proned24']
-
-def test_gases_after_72h_do_not_count():
-    r = gate([(t(0, '10:00'), 100), (t(3, '10:00'), 100)], pos([(t(0, '00:00'), 'not_prone')]))
-    assert not r['prone_entry_sustained']
 
 def test_bad_rule_raises():
     try: gate([(t(0, '10:00'), 100)], pos([(t(0, '00:00'), 'not_prone')]), prone_rule='x'); raise AssertionError
@@ -216,6 +248,69 @@ def test_same_timestamp_prone_and_not_prone_does_not_crash_and_is_deterministic(
 def test_gas_exactly_at_midnight_belongs_to_the_new_day_and_is_outside_window():
     g, _, d = run(gas([(t(2, '00:00'), 100)]), pos([(t(1, '00:00'), 'not_prone')]))
     assert d.empty
+
+# ---------- covariates measured at the gas (11/03) ----------
+def test_covariates_are_taken_at_the_first_gas_not_the_daily_minimum():
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    g, eps, d = run(gas([(t(1, '10:00'), 100), (t(1, '15:00'), 90)], fio2=0.8), p)
+    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:05'), value=7.31),
+                       dict(hospitalizations_joined_id='A', lab_dttm=t(1, '20:00'), value=7.05)])      # later, after proning: must not be used
+    pco2 = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '09:50'), value=48.0)])
+    spo2 = pd.DataFrame([dict(hospitalizations_joined_id='A', spo2_dttm=t(1, '09:30'), spo2=92.0),
+                         dict(hospitalizations_joined_id='A', spo2_dttm=t(1, '10:30'), spo2=99.0)])    # after the gas: must not be used
+    out = pdy.covariates_at_gas(d, ph, pco2, spo2).iloc[0]
+    assert out['prone_ph'] == 7.31 and out['prone_pco2'] == 48.0
+    assert abs(out['prone_sf_ratio'] - 92.0 / 0.8) < 1e-9
+
+def test_covariates_missing_outside_tolerance_stay_nan():
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
+    ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t(1, '10:31'), value=7.31)])
+    spo2 = pd.DataFrame([dict(hospitalizations_joined_id='A', spo2_dttm=t(1, '08:59'), spo2=92.0)])      # more than 1 h before
+    out = pdy.covariates_at_gas(d, ph, None, spo2).iloc[0]
+    assert np.isnan(out['prone_ph']) and np.isnan(out['prone_pco2']) and np.isnan(out['prone_sf_ratio'])
+
+def test_value_in_interval_and_carry_columns():
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    gs = gas([(t(1, '10:00'), 100)]); gs['hospital_id'] = 'H2'
+    g = pdy.flag_gases(pdy.add_supine_flag(gs, p), None)
+    d = pdy.qualifying_days(g, pdy.build_prone_episodes(p), carry=['hospital_id'])
+    assert d.loc[0, 'hospital_id_first'] == 'H2'
+    iv = pd.DataFrame([dict(hospitalizations_joined_id='A', in_dttm=t(1, '00:00'), out_dttm=t(1, '09:59'), icu_type='medical_icu'),
+                       dict(hospitalizations_joined_id='A', in_dttm=t(1, '10:00'), out_dttm=t(2, '00:00'), icu_type='general_icu')])
+    assert pdy.value_in_interval(d, iv, 'icu_type', 'prone_icu_type').loc[0, 'prone_icu_type'] == 'general_icu'
+    assert pd.isna(pdy.value_in_interval(d, iv.iloc[:1], 'icu_type', 'prone_icu_type').loc[0, 'prone_icu_type'])   # stay ended before the gas
+
+def test_value_in_interval_handles_overlapping_stays():
+    # a long stay that still covers the gas must not be hidden by a later-starting stay that already ended
+    p = pos([(t(1, '06:00'), 'not_prone')])
+    g = pdy.flag_gases(pdy.add_supine_flag(gas([(t(1, '10:00'), 100)]), p), None)
+    d = pdy.qualifying_days(g, pdy.build_prone_episodes(p))
+    iv = pd.DataFrame([dict(hospitalizations_joined_id='A', in_dttm=t(0), out_dttm=t(3), icu_type='medical_icu'),
+                       dict(hospitalizations_joined_id='A', in_dttm=t(1, '02:00'), out_dttm=t(1, '04:00'), icu_type='general_icu'),
+                       dict(hospitalizations_joined_id='B', in_dttm=t(0), out_dttm=t(3), icu_type='mixed_specialty')])
+    assert pdy.value_in_interval(d, iv, 'icu_type', 'prone_icu_type').loc[0, 'prone_icu_type'] == 'medical_icu'
+
+def test_episode_gap_any_supine_record_starts_a_new_episode():
+    # a single not_prone record between two prone records splits them, however short the supine interval
+    p = pos([(t(1, '08:00'), 'prone'), (t(1, '08:05'), 'not_prone'), (t(1, '08:06'), 'prone')])
+    eps = pdy.build_prone_episodes(p)
+    assert len(eps) == 2
+
+def test_timing_diagnostics_counts_afternoon_gases_and_post_midnight_pronings():
+    # A: 16:00 gas, proned 00:10 next day -> ding that a 06:00 window would credit.  B: 08:00 gas, proned 09:00 -> credit.
+    # C: 13:00 gas, never proned -> ding, afternoon.
+    p = pd.concat([pos([(t(1, '06:00'), 'not_prone'), (t(2, '00:10'), 'prone')], 'A'),
+                   pos([(t(1, '06:00'), 'not_prone'), (t(1, '09:00'), 'prone')], 'B'),
+                   pos([(t(1, '06:00'), 'not_prone')], 'C')])
+    gs = pd.concat([gas([(t(1, '16:00'), 100)], 'A'), gas([(t(1, '08:00'), 100)], 'B'), gas([(t(1, '13:00'), 100)], 'C')])
+    g, eps, d = run(gs, p)
+    out, by_hour = pdy.timing_diagnostics(d, eps)
+    assert out['opportunity_days'] == 3 and out['first_gas_at_or_after_noon'] == 2 and out['first_gas_at_or_after_14'] == 1
+    assert out['days_first_gas_before_noon'] == 1 and out['credited_first_gas_before_noon'] == 1 and out['credited_first_gas_at_or_after_noon'] == 0
+    assert out['ding_days'] == 2 and out['ding_days_proned_within_early_hours_after_midnight'] == 1
+    assert out['prone_episode_starts_total'] == 2 and out['prone_episode_starts_midnight_to_early_hours'] == 1
+    assert set(by_hour['first_gas_hour']) == {8, 13, 16}
 
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]

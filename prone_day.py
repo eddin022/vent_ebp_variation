@@ -10,9 +10,12 @@ Design (see plans/261029_plan.md and proning_methods.md):
     position record is not_prone).
   * CREDIT: a new prone episode starts after the day's first qualifying supine gas and before midnight of that local
     date. Otherwise the day is a DING. Both go to the attending the main wrangler attributes to the day (5 h after intubation on day one, 14:00 rule afterwards).
-  * COHORT ENTRY (patient level, Barker's definition): a qualifying measurement (physiology only, any hour, prone or
-    supine) in hours 0-36 after intubation AND another in hours 36-72 ("sustained"), OR proned within 24 h of the first
-    qualifying measurement. What counts as "proned" is a switch (see entry_gate) pending the study team's answer.
+  * COHORT ENTRY (patient level, Anna's definition, settled 11/03): the FIRST qualifying measurement (physiology only,
+    any hour, prone or supine) must fall within 36 h of intubation, and then EITHER a second qualifying measurement
+    12-24 h after the first ("sustained") OR proned within 24 h of the first. Excluded: a procedural location in the
+    48 h before the first qualifying measurement (a tracheostomy at vent start is excluded upstream: every day from a
+    patient's first tracheostomy record on is removed from the daily table). "Proned" = any prone record in the 24 h
+    window, including already prone at the gas (option B, settled 11/03; `prone_rule='new_start'` keeps option A).
   * `prone_day_one` marks each patient's first opportunity day (the Barker-style one-row-per-patient sensitivity).
 """
 import numpy as np
@@ -95,16 +98,18 @@ def gas_funnel(g):
 # ----------------------------------------------------------------------------------------------------------------
 # Opportunity days and credit
 # ----------------------------------------------------------------------------------------------------------------
-def qualifying_days(g, episodes):
+def qualifying_days(g, episodes, carry=()):
     """One row per (hospitalization, local date) with >= 1 qualifying supine daytime gas.
-    prone_credit: a new prone episode starts in [first qualifying gas, midnight). hours_to_prone is NaN without credit."""
+    prone_credit: a new prone episode starts in [first qualifying gas, midnight). hours_to_prone is NaN without credit.
+    carry: extra gas-table columns to keep as of the day's FIRST qualifying gas, named `<col>_first` (e.g. hospital_id)."""
     q = g[g['qualifying']].copy()
     q['date'] = q['abg_dttm'].dt.normalize()
     q = q.sort_values('abg_dttm')
     day = q.groupby([HOSP, 'date']).agg(
         first_gas_dttm=('abg_dttm', 'first'), n_qualifying_gases=('abg_dttm', 'size'),
         pf_ratio_first=('pf_ratio', 'first'), fio2_first=('fio2_set', 'first'), peep_first=('peep_set', 'first'),
-        hours_since_intubation_first=('hours_since_intubation', 'first')).reset_index()
+        hours_since_intubation_first=('hours_since_intubation', 'first'),
+        **{f'{c}_first': (c, 'first') for c in carry}).reset_index()
     day['day_end'] = day['date'] + DAY
     starts = {k: np.sort(v['episode_start'].values.astype('datetime64[ns]')) for k, v in episodes.groupby(HOSP)}
     empty = np.array([], dtype='datetime64[ns]')
@@ -157,45 +162,136 @@ def add_day_complete(days, info):
 # ----------------------------------------------------------------------------------------------------------------
 # Cohort entry gate (patient level)
 # ----------------------------------------------------------------------------------------------------------------
-def _any_time_in_window(times_by_hosp, hosp, t0, hours):
-    """For each (hosp, t0): is there a time in [t0, t0 + hours]?"""
+def _any_time_between(times_by_hosp, hosp, t0, lo_hours, hi_hours):
+    """For each (hosp, t0): is there a time in [t0 + lo_hours, t0 + hi_hours] (both ends inclusive)?"""
     out = np.zeros(len(hosp), dtype=bool)
-    span = np.timedelta64(int(hours * 3600), 's')
+    lo = np.timedelta64(int(round(lo_hours * 3600)), 's')
+    hi = np.timedelta64(int(round(hi_hours * 3600)), 's')
     empty = np.array([], dtype='datetime64[ns]')
     for n, (h, t) in enumerate(zip(hosp, t0.astype('datetime64[ns]'))):
         s = times_by_hosp.get(h, empty)
-        j = int(np.searchsorted(s, t, side='left'))
-        out[n] = j < len(s) and s[j] <= t + span
+        j = int(np.searchsorted(s, t + lo, side='left'))
+        out[n] = j < len(s) and s[j] <= t + hi
     return out
 
 
-def entry_gate(g, position, episodes, prone_rule='any_record', early_hours=36, late_hours=72, proned_within_hours=24):
-    """Barker's sustained-hypoxemia definition, one row per hospitalization with a qualifying measurement in the first
-    late_hours after intubation. Uses gases that meet the PHYSIOLOGY only (any hour, prone or supine).
-      sustained: a measurement in hours [0, early_hours) AND one in [early_hours, late_hours)
-      proned24:  proned within proned_within_hours of the FIRST qualifying measurement, where
-                 prone_rule = 'any_record': any prone position record in [gas, gas + 24 h], or already prone at the gas
-                 prone_rule = 'new_start':  a new prone episode starts in [gas, gas + 24 h]
-    The rule is a switch because what counts as "proned" is an open question for the study team."""
+def _any_time_in_window(times_by_hosp, hosp, t0, hours):
+    """For each (hosp, t0): is there a time in [t0, t0 + hours]?"""
+    return _any_time_between(times_by_hosp, hosp, t0, 0, hours)
+
+
+ENTRY_COLUMNS = [HOSP, 'first_qualifying_gas_dttm', 'prone_entry_first_in_window', 'prone_entry_sustained', 'prone_entry_proned24',
+                 'prone_entry_procedural', 'prone_cohort_entry']
+
+
+def entry_gate(g, position, episodes, prone_rule='any_record', first_within_hours=36, second_min_hours=12, second_max_hours=24,
+               proned_within_hours=24, procedural=None, procedural_hours=48):
+    """Day-one cohort entry, one row per hospitalization with a qualifying measurement after intubation. Uses gases that meet the
+    PHYSIOLOGY only (any hour, prone or supine).
+      first_in_window: the FIRST qualifying measurement is within first_within_hours of intubation (hours 0 up to, not including, 36)
+      sustained:       first_in_window AND a second qualifying measurement in [first + 12 h, first + 24 h] (both ends inclusive)
+      proned24:        first_in_window AND proned within proned_within_hours of the first measurement, where
+                         prone_rule = 'any_record': any prone position record in [gas, gas + 24 h], or already prone at the gas
+                         prone_rule = 'new_start':  a new prone episode starts in [gas, gas + 24 h]
+      procedural:      a procedural ADT stay overlapping [first - procedural_hours, first] -> excluded
+      entry = (sustained or proned24) and not procedural
+    procedural: DataFrame HOSP, in_dttm, out_dttm of procedural-location stays (optional)."""
     if prone_rule not in ('any_record', 'new_start'):
         raise ValueError("prone_rule must be 'any_record' or 'new_start'")
-    p = g[g['meets_physiology'] & (g['hours_since_intubation'] >= 0) & (g['hours_since_intubation'] < late_hours)].sort_values('abg_dttm')
+    p = g[g['meets_physiology'] & (g['hours_since_intubation'] >= 0)].sort_values('abg_dttm')
     if p.empty:
-        return pd.DataFrame(columns=[HOSP, 'first_qualifying_gas_dttm', 'prone_entry_sustained', 'prone_entry_proned24', 'prone_cohort_entry'])
-    h = p['hours_since_intubation']
-    flags = pd.DataFrame({HOSP: p[HOSP], 'early': h < early_hours, 'late': h >= early_hours}).groupby(HOSP).any()
+        return pd.DataFrame(columns=ENTRY_COLUMNS)
     # drop_duplicates keeps the FIRST ROW as a whole (groupby().first() would skip a NaN last_position and report a later gas's position)
-    first = (p.drop_duplicates(HOSP, keep='first').set_index(HOSP)[['abg_dttm', 'last_position']]
-             .rename(columns={'abg_dttm': 'first_qualifying_gas_dttm', 'last_position': 'position_at_first_gas'}))
-    out = flags.join(first).reset_index()
-    out['prone_entry_sustained'] = out['early'] & out['late']
+    out = (p.drop_duplicates(HOSP, keep='first')[[HOSP, 'abg_dttm', 'last_position', 'hours_since_intubation']]
+           .rename(columns={'abg_dttm': 'first_qualifying_gas_dttm', 'last_position': 'position_at_first_gas'}).reset_index(drop=True))
+    out['prone_entry_first_in_window'] = out['hours_since_intubation'] < first_within_hours
     t0 = out['first_qualifying_gas_dttm'].values
+    times = {k: np.sort(v['abg_dttm'].values.astype('datetime64[ns]')) for k, v in p.groupby(HOSP)}
+    second = _any_time_between(times, out[HOSP].values, t0, second_min_hours, second_max_hours)
+    out['prone_entry_sustained'] = out['prone_entry_first_in_window'] & second
     if prone_rule == 'any_record':
         recs = {k: np.sort(v['pos_dttm'].values.astype('datetime64[ns]')) for k, v in position[position['position_category'] == 'prone'].groupby(HOSP)}
-        in_win = _any_time_in_window(recs, out[HOSP].values, t0, proned_within_hours)
-        out['prone_entry_proned24'] = in_win | (out['position_at_first_gas'] == 'prone')
+        proned = _any_time_in_window(recs, out[HOSP].values, t0, proned_within_hours) | (out['position_at_first_gas'] == 'prone').values
     else:
         starts = {k: np.sort(v['episode_start'].values.astype('datetime64[ns]')) for k, v in episodes.groupby(HOSP)}
-        out['prone_entry_proned24'] = _any_time_in_window(starts, out[HOSP].values, t0, proned_within_hours)
-    out['prone_cohort_entry'] = out['prone_entry_sustained'] | out['prone_entry_proned24']
-    return out[[HOSP, 'first_qualifying_gas_dttm', 'prone_entry_sustained', 'prone_entry_proned24', 'prone_cohort_entry']]
+        proned = _any_time_in_window(starts, out[HOSP].values, t0, proned_within_hours)
+    out['prone_entry_proned24'] = out['prone_entry_first_in_window'] & proned
+    out['prone_entry_procedural'] = False
+    if procedural is not None and len(procedural):
+        m = out[[HOSP, 'first_qualifying_gas_dttm']].merge(procedural[[HOSP, 'in_dttm', 'out_dttm']], on=HOSP)
+        hit = m[(m['in_dttm'] <= m['first_qualifying_gas_dttm'])
+                & (m['out_dttm'] >= m['first_qualifying_gas_dttm'] - pd.Timedelta(hours=procedural_hours))]
+        out['prone_entry_procedural'] = out[HOSP].isin(hit[HOSP].unique())
+    out['prone_cohort_entry'] = (out['prone_entry_sustained'] | out['prone_entry_proned24']) & ~out['prone_entry_procedural']
+    return out[ENTRY_COLUMNS]
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Covariates measured AT the day's first qualifying gas (not the daily minimum, which can come from after proning)
+# ----------------------------------------------------------------------------------------------------------------
+def covariates_at_gas(days, ph=None, pco2=None, spo2=None, lab_tolerance=pd.Timedelta('30 min'), spo2_tolerance=pd.Timedelta('1 hour')):
+    """Adds prone_ph, prone_pco2 (arterial values from the same draw: nearest within lab_tolerance of the gas) and prone_sf_ratio
+    (latest SpO2 at or before the gas within spo2_tolerance, divided by the FiO2 of the gas hour) to a qualifying_days() frame.
+    ph / pco2: HOSP, lab_dttm, value.  spo2: HOSP, spo2_dttm, spo2.  Missing stays NaN (the regression notebook imputes it)."""
+    d = days.sort_values('first_gas_dttm').copy()
+    for name, tab, vcol, tcol in (('prone_ph', ph, 'value', 'lab_dttm'), ('prone_pco2', pco2, 'value', 'lab_dttm')):
+        if tab is None or tab.empty:
+            d[name] = np.nan
+            continue
+        r = tab[[HOSP, tcol, vcol]].sort_values(tcol).rename(columns={vcol: name})
+        d = pd.merge_asof(d, r, by=HOSP, left_on='first_gas_dttm', right_on=tcol, direction='nearest', tolerance=lab_tolerance).drop(columns=tcol)
+    if spo2 is None or spo2.empty:
+        d['prone_sf_ratio'] = np.nan
+    else:
+        s = spo2[[HOSP, 'spo2_dttm', 'spo2']].sort_values('spo2_dttm')
+        d = pd.merge_asof(d, s, by=HOSP, left_on='first_gas_dttm', right_on='spo2_dttm', direction='backward', tolerance=spo2_tolerance)
+        d['prone_sf_ratio'] = d['spo2'] / d['fio2_first']
+        d = d.drop(columns=['spo2', 'spo2_dttm'])
+    return d.reset_index(drop=True)
+
+
+def value_in_interval(days, intervals, value_col, out_col, time_col='first_gas_dttm'):
+    """Adds out_col = value_col of the interval (HOSP, in_dttm, out_dttm, value_col) that contains time_col (in <= t < out); NaN when
+    none does (used for the ICU type at the gas). When stays overlap, the one that started latest wins (the daily icu_type rule)."""
+    d = days.reset_index(drop=True).copy()
+    iv = intervals[[HOSP, 'in_dttm', 'out_dttm', value_col]].rename(columns={value_col: out_col})
+    m = d[[HOSP, time_col]].reset_index().merge(iv, on=HOSP)
+    m = m[(m['in_dttm'] <= m[time_col]) & (m[time_col] < m['out_dttm'])].sort_values('in_dttm').drop_duplicates('index', keep='last')
+    d[out_col] = d.index.map(m.set_index('index')[out_col])
+    return d
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Timing diagnostics for the midnight-window discussion (11/03): no rule changes, counts only
+# ----------------------------------------------------------------------------------------------------------------
+def timing_diagnostics(days, episodes, afternoon_hour=12, early_hours=6):
+    """Counts for the credit-window discussion. days: qualifying_days() output (needs first_gas_dttm, prone_credit, day_end).
+      first gas at/after afternoon_hour: days whose clock to midnight is short (a 16:00 gas has ~8 h, an 08:00 gas ~16 h)
+      ding days proned within early_hours after midnight: a ding that a window ending at 06:00 would have credited. Those pronings are
+      credited under the current rule to NO ONE on the gas day, and the next day's attending (not the one who saw the gas) owns the day
+      they happen on.
+    Also returns the first-gas hour table and every prone-episode start between 00:00 and early_hours (any cause)."""
+    d = days.copy()
+    hour = d['first_gas_dttm'].dt.hour
+    out = dict(opportunity_days=len(d),
+               first_gas_at_or_after_noon=int((hour >= afternoon_hour).sum()),
+               first_gas_at_or_after_14=int((hour >= 14).sum()),
+               credited_first_gas_before_noon=int((d['prone_credit'] & (hour < afternoon_hour)).sum()),
+               days_first_gas_before_noon=int((hour < afternoon_hour).sum()),
+               credited_first_gas_at_or_after_noon=int((d['prone_credit'] & (hour >= afternoon_hour)).sum()))
+    starts = {k: np.sort(v['episode_start'].values.astype('datetime64[ns]')) for k, v in episodes.groupby(HOSP)}
+    empty = np.array([], dtype='datetime64[ns]')
+    ding = d[~d['prone_credit']]
+    n = 0
+    for pid, end in zip(ding[HOSP].values, ding['day_end'].values.astype('datetime64[ns]')):
+        s = starts.get(pid, empty)
+        j = int(np.searchsorted(s, end, side='left'))
+        n += int(j < len(s) and s[j] < end + np.timedelta64(int(early_hours * 3600), 's'))
+    out['ding_days_proned_within_early_hours_after_midnight'] = n
+    out['ding_days'] = len(ding)
+    es = episodes['episode_start']
+    out['prone_episode_starts_total'] = len(episodes)
+    out['prone_episode_starts_midnight_to_early_hours'] = int((es.dt.hour < early_hours).sum())
+    by_hour = pd.DataFrame({'first_gas_hour': hour, 'credit': d['prone_credit']}).groupby('first_gas_hour')['credit'].agg(['size', 'sum'])
+    by_hour.columns = ['opportunity_days', 'credited_days']
+    return out, by_hour.reset_index()

@@ -20,10 +20,11 @@ Summary of what the code does (`vent_ebp_wrangler.ipynb` "Day-level prone opport
 - A day spent prone, with no supine qualifying gas, is not an opportunity.
 - Sensitivity: gas window 07:00-19:00.
 
-## Cohort entry (Barker's sustained-hypoxemia definition, once per patient)
+## Cohort entry (Anna's windows, once per patient)
 
-- A hospitalization enters when it has a qualifying measurement (PF/FiO2/PEEP criteria, any hour, prone or supine) both in hours 0-36 and in hours 36-72 after intubation, or was proned within 24 h of its first qualifying measurement because the attending had then already judged the patient to have severe hypoxemic respiratory failure. [Pending: whether "proned" means a new prone episode or any prone record in the 24 h; currently any prone record, including a patient already prone at the gas.]
-- Hospitalizations that fail both are excluded with all of their days. Day one is each hospitalization's first opportunity day.
+- A hospitalization enters when its first qualifying measurement (PF/FiO2/PEEP criteria, any hour, prone or supine) is within 36 h of intubation and either a second qualifying measurement follows 12 to 24 h after the first, or the patient was proned within 24 h of the first measurement (because the attending had then already judged the patient to have severe hypoxemic respiratory failure). "Proned" means any prone record in that 24 h, including a patient already prone when the gas was drawn.
+- Excluded: a procedural hospital location (ADT) in the 48 h before the first qualifying measurement, and tracheostomy at the start of ventilation (every day from a patient's first tracheostomy record on is removed from the analysis).
+- Hospitalizations that fail are excluded with all of their days. Day one is each hospitalization's first opportunity day.
 
 ## Provider attribution and outcome
 
@@ -33,13 +34,13 @@ Summary of what the code does (`vent_ebp_wrangler.ipynb` "Day-level prone opport
 
 ## Covariates
 
-- Age, sex, race (Native Hawaiian/Pacific Islander merged into Other), admission year, van Walraven-weighted Elixhauser score, hospital, ICU type (medical, general, mixed specialty), BMI, SpO2:FiO2 ratio, pCO2, pH, LAPS2 (daily values).
-- Not covariates: PaO2:FiO2 (it defines eligibility), COVID, code status, vasopressor exposure. ARDS classification is not used in the primary analysis in any way.
+- Age, sex, race (Native Hawaiian/Pacific Islander merged into Other), admission year, van Walraven-weighted Elixhauser score, hospital, ICU type (medical, general, mixed specialty), BMI, SpO2:FiO2 ratio, pCO2, pH, LAPS2. Hospital, ICU type, SpO2:FiO2 ratio, pCO2 and pH were measured at the day's first qualifying blood gas (arterial pH and pCO2 from the same draw), not as daily values, so a value from after proning cannot enter; BMI, Elixhauser and LAPS2 are patient or daily values.
+- Not covariates: PaO2:FiO2 (it defines eligibility and is never in the model; SF ratio is the oxygenation adjuster), COVID, code status, vasopressor exposure. ARDS classification is not used in the primary analysis in any way.
 
 ## Statistical analysis
 
-- Missing covariates (BMI, LAPS2, pH, PCO2, ICU type and others) were imputed with multiple imputation by chained equations (m=5, seeded), once for all daily outcomes.
-- Analytic sample: admissions from 2014 on and attendings with >=10 opportunity days.
+- Missing covariates (BMI, LAPS2, pH, PCO2, SF ratio, hospital, ICU type and others) were imputed with multiple imputation by chained equations (m=5, seeded) on the prone sample alone, because the at-gas covariates exist only on opportunity days.
+- Analytic sample: admissions from 2014 on and attendings with >=10 prone opportunity days (the minimum is applied to each model's own opportunity days; there is no separate day-one patient rule).
 - Mixed-effects logistic regression (lme4, bobyqa optimizer) with a random intercept for the attending. Continuous covariates were rescaled (per decade of age, per 5 kg/m2 BMI, per 10 SF units, per SD for LAPS2 and Elixhauser).
 - Reference categories: White, female, 2014, medical ICU, reference hospital. Estimates were pooled with Rubin's Rules (mitml, Barnard-Rubin degrees of freedom); fixed effects are odds ratios with 95% CIs.
 - Provider variation: median odds ratio (MOR = exp[sqrt(2 sigma^2) x 0.6745]), latent-scale ICC (sigma^2 / [sigma^2 + pi^2/3]), pooled attending adjusted odds ratios, and risk- and reliability-adjusted rates for a reference patient (median continuous values, most common category). MOR and ICC intervals use the delta method.
@@ -50,5 +51,6 @@ Summary of what the code does (`vent_ebp_wrangler.ipynb` "Day-level prone opport
 
 ## Reminder
 
-- The day-one gate looks ahead to hour 72 (as Barker's definition does).
+- The day-one gate looks ahead (a second gas up to 24 h after the first), as Anna's definition does.
+- Open: the credit window for afternoon gases (a 16:00 gas has about 8 h to midnight; a pronings at 00:10 is credited to the next day's attending). Counts are produced by the wrangler; the rule is unchanged for now.
 - A re-prone after a protocolized supine rest earns credit; there is no minimum supine interval (ask_nick.md #1 and #7 settled by the meeting).
