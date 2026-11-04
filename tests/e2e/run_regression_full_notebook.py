@@ -37,7 +37,7 @@ n_run = 0; REAL_PLOT_FUNS = []
 for i, s in code:
     if s.startswith('library(jsonlite)') or s.startswith('config <- jsonlite::fromJSON'): continue        # replaced above
     s = s.replace('m         <- 5', 'm         <- 2').replace('future::plan(multisession, workers = max_workers)', 'future::plan(future::sequential)')
-    s = s.replace('Sys.setenv(', 'Sys.setenv(', 1)
+    if os.environ.get('EBP_SENSITIVITIES') == '1': s = s.replace('run_sensitivity_analyses <- FALSE', 'run_sensitivity_analyses <- TRUE')   # full check; default follows the notebook (off)
     R.append(f'cat("--- cell {i}\\n")\n' + s)
     if not have_patchwork and ('provider_proportion_plot <- function(' in s or 'random_effect_aor <- function(' in s or 'create_forest_plot <- function(' in s):
         name = 'provider_proportion_plot' if 'provider_proportion_plot <- function(' in s else 'random_effect_aor' if 'random_effect_aor <- function(' in s else 'create_forest_plot'
@@ -52,9 +52,9 @@ cat("=== post-notebook checks ===\\n")
 cat_plot <- provider_rate_plot(prone_re, "x"); .ggsave_real(file.path(tempdir(), "c.png"), plot = cat_plot, width = 6, height = 3); cat("caterpillar plot ok\\n")
 pa <- provider_proportion_plot(data = prone_data[[1]], outcome = !!sym("prone_credit"), plot_title = "t", fill_name = "f"); cat("proportion plot ok\\n")
 pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
-res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits, other_re_var = round(s$other_re_variance, 2))))
+res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
-stopifnot(nrow(res) >= 15, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+stopifnot(nrow(res) >= {15 if os.environ.get('EBP_SENSITIVITIES') == '1' else 5}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
 stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")))
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")

@@ -18,14 +18,19 @@ Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md)
 
 - [x] Cohort rebuild: the set-tidal-volume rule, the IBW exclusion and the Task 14 non-VC counts are gone from `vent_ebp_wrangler.ipynb`; Figure 1 numbers rewritten. LTVV columns are legacy.
 - [x] Day-level prone: `prone_day.py` + wrangler cell "Day-level prone opportunities" + regression "Prone model" (outcome `prone_credit`). Event-triggered notebooks archived (`archive/`).
-- [x] Prone sensitivities: ARDS classifier (days on or after enrollment), day one only, 07:00-19:00 window, complete days, first 72 h, attendings >= 50 days, hospitalization intercept.
+- [x] Prone sensitivities: ARDS classifier (days on or after enrollment), day one only, 07:00-19:00 window, complete days, first 72 h, attendings >= 50 days.
 - [x] ICU type in all five daily models; unmatched ADT rows now stay missing instead of `general_icu`.
 - [x] SUP sensitivity (one opportunity per patient, vent hour 48-72, attending at hour 72) and a dosing diagnostic (`13_sup_dosing.csv`).
 - [x] Hyperglycemia: direction confirmed (flag is TWA > 180; "at or below 180" described the avoidance outcome, wording fixed); first-controlled-glucose sensitivity (drops never-controlled hospitalizations).
-- [x] Hospitalization intercept sensitivity for all daily models; `fit_glmer_model` takes several random effects; `summarize_model` picks the attending variance by name and puts every variance in the ICC denominator; `crossed_random_effects_check.R` confirms the formula is crossed.
+- [x] `fit_glmer_model` and `summarize_model` take the attending as the only random effect (hospitalization-intercept sensitivities removed 11/04: they did not converge).
 - [x] Pooled provider effects, risk- and reliability-adjusted rates and caterpillar plots for all five models; fit health (singular / convergence messages), package versions and the NNT definition in the summary report.
 - [x] JAMA-style Table 1 (`table1.py`): cohort, prone days, prone hospitalizations.
 - [x] Aggregate diagnostics updated for the new prone gate, SUP and glucose sensitivities.
+
+## Deadline run (11/04)
+
+- [x] Sensitivity analyses are OFF by default for a faster run: `run_sensitivity_analyses <- FALSE` (regression notebook, same cell as `model_summaries`). Set TRUE for the full set (`EBP_SENSITIVITIES=1` does it in the e2e runner).
+- [x] Hospitalization random-intercept (crossed) sensitivity analyses removed for all five models; the attending is the only random effect.
 
 ## First site run (needs the real data)
 
@@ -33,7 +38,6 @@ Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md)
 - [ ] Run `vent_ebp_wrangler.ipynb` then `vent_ebp_regressions.ipynb` top to bottom; compare counts with the 10/13 baseline (cohort effects first, then the prone change). SBT eligible / delivered counts should rise (pressure-mode days now have rows).
 - [ ] Read the wrangler's printed checks: the SBT CPAP blank-pressure-support table, the ICU-type no-match count, the SUP 36 h-lookback diagnostic, `prone_flowchart_counts.csv`, `ebp_diagnostics/` (integrity checks must all pass).
 - [ ] Hypoglycemia MOR (1.077 on 10/13, about 1.02 later): run `compare_lme4_fits.R` on `intermediate_outputs/hypo_data_for_refit.rds` under the old and the new lme4 / Matrix; then pin the version in `r_requirements.yaml` (currently `r-lme4=1.1_37`). Ask which lme4 the site machine had on 10/13.
-- [ ] Hospitalization intercept: read the variance components from the real crossed fits. In the 10/13 event-level run the printed ICC (0.008) and MOR (1.33) together implied a hospitalization variance near 8, which is too large to be identified by clusters of about two opportunities. The same signature appeared in simulation: with a near-ceiling outcome (98% adherent) the hospitalization variance ran off while the MOR barely moved and the ICC fell about tenfold. The summary report now prints the other random-effect variance next to the fit health.
 - [ ] Look at the real ARDS sensitivity: `t_enrollment` can equal the first prone time, so the enrollment day can be prone by construction (inflates the day-level sensitivity rate).
 
 ## Waiting on a decision

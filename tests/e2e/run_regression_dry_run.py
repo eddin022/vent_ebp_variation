@@ -57,7 +57,7 @@ cat_plot <- provider_rate_plot(prone_re, "x"); ggplot2::ggsave(file.path(tempdir
 pa <- provider_proportion_plot(data = prone_data[[1]], outcome = !!sym("prone_credit"), plot_title = "t", fill_name = "f"); cat("proportion plot ok\\n")
 pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
 create_model_summary_html(model_summaries, file.path(tempdir(), "summary.html")); cat("summary report ok\\n")
-res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits, other_re_var = round(s$other_re_variance, 2))))
+res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
 stopifnot(nrow(res) >= 15, all(is.finite(res$MOR)), all(res$providers >= 2))
 
