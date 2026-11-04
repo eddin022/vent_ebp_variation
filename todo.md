@@ -8,6 +8,7 @@ Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md)
 - [x] Prone covariates (pH, pCO2, SF ratio, hospital, ICU type) measured at the day's first qualifying gas; prone sample imputed on its own.
 - [x] Tracheostomy: every day from a hospitalization's first tracheostomy record on is removed (was: only days whose anchor record was flagged).
 - [x] SBT credit: any PS/CPAP/T-piece record after eligibility with no paralytic in the 2 h before; no 30 min hold; extubated with no trial is credited. PS <= 8 / PEEP <= 8 limits are a switch with both versions always built.
+- [x] Abstract summary figure (two-panel dot plot: adjusted adherence of the 10th vs 90th percentile attending, MOR with CI and ICC): last cell of the regression notebook, `create_summary_figure`; writes `summary_figure_attending_variation.png/.pdf/_values.csv`. Check the layout on the real results (row labels, axis limits).
 - [x] Attending entry (Nick, 11/03): **both** rules apply. The base rule (>= 25 day-one patients, in the wrangler `data` cell) is kept, and each model additionally requires `MIN_PROVIDER_OPPORTUNITY_DAYS = 10` days of its own opportunity. (I had removed the base rule earlier on 11/03; restored.)
 - [x] First-eligible-day sensitivity (SBT, SUP, hypoglycemia, hyperglycemia); SBT refit with the other PS/PEEP definition.
 - [x] Counts for Wednesday: `prone_timing_counts.csv` (afternoon gases, pronings between midnight and 06:00), `sbt_flowchart_counts.csv` (days that flip if the limits are dropped, eligible days with no daily row).

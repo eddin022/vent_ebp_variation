@@ -55,6 +55,8 @@ pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor
 res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits, other_re_var = round(s$other_re_variance, 2))))
 print(res, row.names = FALSE)
 stopifnot(nrow(res) >= 15, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")))
+file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{
   idx <- as.integer(sub("Q", "", re$prov_npi_shifted)); r <- cor(log(re$AOR), eff[idx + 1])
