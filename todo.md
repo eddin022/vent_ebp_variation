@@ -1,6 +1,40 @@
 # To do
 
-Plan for the 10/26 meeting changes: [plans/261029_plan.md](plans/261029_plan.md). Status below is from the implementation on 11/02; **nothing has been run on real data** (the parquet and DuckDB files are not on the development machine). Everything with logic was checked on hand-built cases or simulated data: `python tests/test_prone_day.py`, `Rscript tests/crossed_random_effects_check.R`, and the end-to-end dry runs in `tests/e2e/` (see README).
+Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's answers: `plans/261110_questions_for_nick.md`. Status below is from the implementation of 11/11. **Nothing has been run on real data**: every rule is tested on hand-built cases, a synthetic mini CLIF dry run (`tests/e2e/`) executes all wrangler and regression cells, and the known attending effects are recovered there. Run `python tests/run_all.py` for the tests.
+
+## Done 11/10-11/11 (shifts and the Barker prone design)
+
+- [x] Every model on 7 AM to 7 AM shifts with the shifted provider (`SHIFT_START_HOUR = 7`; 0 reproduces calendar days). The daily table, the 5 h day-one anchor and the 14:00 rule are gone; `date` now means the shift start date.
+- [x] Prone: primary = Time 0 row (Barker's windows) + shift rows; secondary = Time 0 only; starter-only credit, 4 h rule, 1 h episode merge, "should be proned" state, late-onset entry, inherited-credit sensitivity. Procedural-location exclusion dropped (count only).
+- [x] Gas settings: FiO2 / PEEP from the draw hour and the 2 h before (nearest hour within 2 h when the draw hour has no FiO2); no earlier position record = supine unless the first record is prone.
+- [x] SBT: screen 1-7 AM, two 6 h chances, screen 2, PS/PEEP limits off, comfort care or death within 12 h removes the shift, thresholds strict as in Nick's email.
+- [x] SUP: one row per patient at hour 48, given doses after intubation only, covariates from the first 24 h of ventilation; the daily model after hour 48 is a sensitivity.
+- [x] Glucose on shifts clipped to ventilated time, valid range > 0, >= 4 h on the ventilator per shift.
+- [x] Covariates measured before the row's anchor for every model (pH, pCO2, SpO2, SF ratio, BMI); SF ratio imputed in every model; loud row-count check after each fit.
+- [x] Attrition: drop-reason table, per-gas criteria counts, rule ladder (S0-S4), flow counts, before/after attending table for the base 25 rule (`base_rule_attending_before_after.csv`, real IDs for Nick); all of it, plus glucose counts, is collected in `output_to_box/for_nick/` with a `meaning` column per row and the manifest `FOR_NICK.txt` (`nick_outputs.py`, test `test_nick_outputs.py`), provider-table checks, hourly-table FiO2 unit check, waterfall forward-fill test.
+- [x] Tests: `tests/test_prone_phase1.py`, `test_prone_shifts.py`, `test_prone_audit.py`, `test_sbt_shifts.py`, `test_sup_shifts.py`, `test_invariants.py`, `test_oracle_shift_rows.py` / `test_oracle_sbt.py` / `test_oracle_time0.py` / `test_oracle_glucose.py` (naive independent re-implementations compared on random cohorts), `test_shift_table.py`, `test_covariates_anchor.py`, `test_glucose_view.py`, `test_waterfall_ffill.py`, `test_regression_helpers.R`, `test_docs_consistency.py`, `test_exports.py`, `test_decision_coverage.py`.
+
+## First site run (needs the real data)
+
+- [ ] Back up the 11/04 `LPV_final_data.parquet` and results before the rebuild overwrites them (tag `1b1594f`).
+- [ ] Run `vent_ebp_wrangler.ipynb`, then `vent_ebp_regressions.ipynb`, top to bottom (`python run_pipeline.py --run-tests`). Read the `ebp_diagnostics/` integrity file first (every check must PASS), then the provider-table printout, `prone_drop_reason_counts.csv`, `prone_rule_ladder.csv`, `prone_flowchart_counts.csv`, `sbt_flowchart_counts.csv`, `sup_flowchart_counts.csv`, `base_rule_attending_before_after.csv`, `prone_attending_counts_by_min_rows.csv`.
+- [ ] Verify the printed site values: SUP `mar_action_category` values (`SUP_NOT_GIVEN_ACTIONS`), SBT mode and code-status categories (`SBT_COMFORT_CODE_STATUS`), which `clifpy` version built the hourly table.
+- [ ] Hypoglycemia MOR (1.077 on 10/13, about 1.02 later): run `compare_lme4_fits.R` on `intermediate_outputs/hypo_data_for_refit.rds` under the old and the new lme4 / Matrix; pin the version in `r_requirements.yaml` (currently `r-lme4=1.1_37`).
+- [ ] Look at the real ARDS sensitivity: `t_enrollment` can equal the first prone time, so the enrollment shift can be prone by construction.
+
+## Open (see `ask_nick.md`)
+
+- [ ] The 10-row attending minimum on the real counts; the Time 0 covariate anchor; the comfort-care source; whether `prov_npi_shifted` is truly 7 AM to 7 AM.
+
+## Proposed, not decided
+
+- [ ] MICU-only glucose runs (MICU-only raised the MOR in the LPV paper).
+- [ ] Admission-year odds ratios around PROSEVA (needs a run with no 2014 floor); CRRT / devices as a severity marker.
+- [ ] Uncertainty intervals for MOR, ICC and provider AOR / rates: MOR/ICC use a delta-method Wald SE on the attending SD (crude for a variance component). Decide whether profile-likelihood or bootstrap intervals are needed for JAMA.
+- [ ] Imputation with the outcome and the attending in the imputation model (review M8).
+- [ ] Plots and the trends/sites section (next meeting).
+
+## History (before the shift redesign)
 
 ## Done 11/03 (Nick's answers in `plans/261103.md`; see `plans/261103_status.md` for item by item)
 

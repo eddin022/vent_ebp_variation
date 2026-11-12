@@ -3,7 +3,12 @@
 Used by vent_ebp_wrangler.ipynb; kept in a module so it can be unit-tested on hand-built cases
 (tests/test_prone_day.py) instead of only against data. All timestamps are naive local time.
 
-Design (see plans/261029_plan.md and proning_methods.md):
+REDESIGN 11/10-11/11 (plans/261110_plan.md): the model is now Time 0 (one row per patient, Barker's windows) plus 7 AM to 7 AM shift rows
+(prone_shift.py). This module keeps the gas-level logic (pairing, position, physiology flags, Time 0 gate, covariates at the gas). The
+day-level functions further down (qualifying_days, entry_gate with the 12-24 h / 12-48 h windows) are the 11/04 rules, kept only so the rule
+ladder (S0) and the legacy designs can be run for comparison.
+
+Day-level design of 11/04 (see plans/261029_plan.md and proning_methods.md):
   * A patient-day is a prone OPPORTUNITY when an arterial blood gas drawn in the daytime window
     (default 07:00 to before 17:00) meets the oxygenation criteria (PF <= 150, FiO2 >= 0.6, PEEP >= 5, with FiO2/PEEP
     taken from the hourly vent row of the draw hour) while the patient is SUPINE at the draw (latest earlier
@@ -44,11 +49,62 @@ def build_prone_episodes(pos):
 # ----------------------------------------------------------------------------------------------------------------
 # Blood gases
 # ----------------------------------------------------------------------------------------------------------------
-def pair_gases_with_vent_hour(po2, hourly, tolerance=pd.Timedelta('1 hour')):
-    """Pair each arterial PaO2 with the hourly IMV row of the hour that CONTAINS the draw (backward as-of on the hour
-    start). Backward on purpose: a nearest match can pick the next hour's settings, so FiO2 raised because the gas was
-    poor would decide eligibility. po2: HOSP, abg_dttm, po2_arterial. hourly: HOSP, hour_ts, fio2_set, peep_set (+ any
-    other columns, e.g. hospital_id)."""
+def pair_gases_with_vent_hour(po2, hourly, window='before_2h', hours=2):
+    """Pair each arterial PaO2 with hourly IMV rows around the draw (Nick, 11/10; settings window).
+    PF = PaO2 / FiO2 of the hourly row of the hour that CONTAINS the draw. If that hour has no FiO2, fall back to the nearest hourly row
+    within +/- `hours` that has one (ties go to the EARLIER row); `settings_hour_offset` says which hour supplied it.
+    The FiO2 >= 0.6 and PEEP >= 5 criteria are judged on the best value in a window of hourly rows:
+      window='before_2h' (default): the draw hour and the `hours` hours before it (plus the fallback row, if one was used). A FiO2 turned up
+                                    AFTER a poor gas is a reaction to that gas and is not used while the draw hour has its own FiO2.
+      window='both_2h':             the draw hour and `hours` hours on either side (the 11/09 meeting wording; a sensitivity).
+    po2: HOSP, abg_dttm, po2_arterial.  hourly: HOSP, hour_ts, fio2_set, peep_set (+ any other columns, e.g. hospital_id, taken from the row that
+    supplied the FiO2). Adds pf_ratio, fio2_set, peep_set (the row that supplied the FiO2), fio2_window_max, peep_window_max,
+    settings_hour_offset and hour_ts (the draw hour). Gases with no FiO2 within +/- `hours` are dropped."""
+    if window not in ('before_2h', 'both_2h'):
+        raise ValueError("window must be 'before_2h' or 'both_2h'")
+    g = po2.copy().reset_index(drop=True)
+    g['hour_ts'] = g['abg_dttm'].dt.floor('h')
+    hr = hourly.drop_duplicates([HOSP, 'hour_ts'], keep='last')
+    extra = [c for c in hr.columns if c not in (HOSP, 'hour_ts', 'fio2_set', 'peep_set')]
+    ks = list(range(-hours, hours + 1))
+    for k in ks:                                   # one merge per hourly offset: columns _f<k>, _p<k>, _x<col><k>
+        sh = hr.rename(columns={'hour_ts': f'_ts{k}', 'fio2_set': f'_f{k}', 'peep_set': f'_p{k}', **{c: f'_x{c}{k}' for c in extra}})
+        g[f'_ts{k}'] = g['hour_ts'] + pd.Timedelta(hours=k)
+        g = g.merge(sh, on=[HOSP, f'_ts{k}'], how='left').drop(columns=f'_ts{k}')
+    f = {k: g[f'_f{k}'].to_numpy(dtype=float) for k in ks}
+    p = {k: g[f'_p{k}'].to_numpy(dtype=float) for k in ks}
+    # which hour supplies the FiO2 for PF: the draw hour, else the nearest hour with one (ties to the earlier hour: -1, +1, -2, +2, ...)
+    used = np.where(~np.isnan(f[0]), 0.0, np.nan)
+    for k in [s * d for d in range(1, hours + 1) for s in (-1, 1)]:
+        used = np.where(np.isnan(used) & ~np.isnan(f[k]), float(k), used)
+    fio2_used = np.full(len(g), np.nan)
+    peep_used = np.full(len(g), np.nan)
+    for k in ks:
+        m = used == k
+        fio2_used[m], peep_used[m] = f[k][m], p[k][m]
+    for c in extra:                                # other hourly columns (e.g. hospital_id) come from the row that supplied the FiO2
+        vals = np.full(len(g), None, dtype=object)
+        for k in ks:
+            m = used == k
+            vals[m] = g[f'_x{c}{k}'].to_numpy(dtype=object)[m]
+        g[c] = vals
+    wk = [k for k in ks if (k <= 0 or window == 'both_2h')]
+    fmax = pd.DataFrame({k: f[k] for k in wk}).max(axis=1).to_numpy(dtype=float)      # NaN-skipping row max
+    pmax = pd.DataFrame({k: p[k] for k in wk}).max(axis=1).to_numpy(dtype=float)
+    fallback = ~np.isnan(used) & (used != 0)       # a fallback row was used: its values count as well (it may be an hour AFTER the draw)
+    fmax = np.fmax(fmax, np.where(fallback, fio2_used, np.nan))
+    pmax = np.fmax(pmax, np.where(fallback, peep_used, np.nan))
+    g['settings_hour_offset'], g['fio2_set'], g['peep_set'] = used, fio2_used, peep_used
+    g['fio2_window_max'], g['peep_window_max'] = fmax, pmax
+    g = g.drop(columns=[c for c in g.columns if c.startswith(('_f', '_p', '_x', '_ts'))])
+    g = g[g['fio2_set'].notna()].copy()
+    g['pf_ratio'] = g['po2_arterial'] / g['fio2_set']
+    return g.reset_index(drop=True)
+
+
+def pair_gases_legacy(po2, hourly, tolerance=pd.Timedelta('1 hour')):
+    """The 11/04 pairing, kept for the rule ladder (scenario S0): the hourly row of the hour that contains the draw (backward as-of on the hour
+    start, 1 h tolerance); a gas whose draw hour has no row, or no FiO2, is dropped silently."""
     out = pd.merge_asof(po2.sort_values('abg_dttm'), hourly.sort_values('hour_ts'), by=HOSP,
                         left_on='abg_dttm', right_on='hour_ts', direction='backward', tolerance=tolerance)
     out = out[out['hour_ts'].notna()].copy()
@@ -57,11 +113,16 @@ def pair_gases_with_vent_hour(po2, hourly, tolerance=pd.Timedelta('1 hour')):
 
 
 def add_supine_flag(gases, position):
-    """Adds last_position (latest position record at or before the draw; NaN if none)."""
+    """Adds last_position / last_pos_dttm (latest position record at or before the draw; NaN if none) and first_position (the
+    hospitalization's earliest position record of any kind, even one AFTER the gas; NaN if it has no record at all). Needed for the
+    11/09 rule: no earlier record means supine, as long as the first documented position is not prone."""
     pos = (position.rename(columns={'pos_dttm': 'last_pos_dttm', 'position_category': 'last_position'})
            [[HOSP, 'last_pos_dttm', 'last_position']].sort_values('last_pos_dttm'))
     out = pd.merge_asof(gases.sort_values('abg_dttm'), pos, by=HOSP, left_on='abg_dttm', right_on='last_pos_dttm',
                         direction='backward')
+    first = (position.sort_values(['pos_dttm', 'position_category']).drop_duplicates(HOSP, keep='first')
+             [[HOSP, 'position_category']].rename(columns={'position_category': 'first_position'}))
+    out = out.merge(first, on=HOSP, how='left')
     return out.reset_index(drop=True)
 
 
@@ -71,15 +132,38 @@ def drop_gases_from(gases, first_times, col):
     return m[~(m[col].notna() & (m['abg_dttm'] >= m[col]))].drop(columns=col).reset_index(drop=True)
 
 
-def flag_gases(gases, intubation, pf_max=150, fio2_min=0.6, peep_min=5, start_hour=7, end_hour=17):
-    """Per-gas flags. meets_physiology is the physiology alone (any hour, any position); qualifying adds the daytime
-    window [start_hour, end_hour) and supine. intubation: HOSP + intubation_local (first IMV record)."""
+def flag_gases(gases, intubation, pf_max=150, fio2_min=0.6, peep_min=5, start_hour=7, end_hour=17, supine_rule='first_documented',
+               max_position_age_hours=None):
+    """Per-gas flags. meets_physiology is the physiology alone (any hour, any position); qualifying adds the daytime window
+    [start_hour, end_hour) and supine. intubation: HOSP + intubation_local (first IMV record).
+    New design (11/10): start_hour=None and end_hour=None switch the daytime window off (every hour qualifies).
+    FiO2 and PEEP are judged on fio2_window_max / peep_window_max when the gases carry them (pair_gases_with_vent_hour), else on fio2_set / peep_set.
+    supine_rule 'first_documented' (11/09): supine = the latest earlier record is not_prone, OR there is no earlier record and the first
+      documented position is not prone (a hospitalization with no position record at all is supine); 'strict' (11/04): only a not_prone record counts.
+    max_position_age_hours (optional): a PRONE record older than this at the draw has expired, the patient is taken to be supine (stale charting).
+    prone_at_gas: the patient was prone at the draw (latest earlier record is prone and not expired)."""
     g = gases.merge(intubation[[HOSP, 'intubation_local']], on=HOSP, how='left') if 'intubation_local' not in gases else gases.copy()
+    if supine_rule not in ('first_documented', 'strict'):
+        raise ValueError("supine_rule must be 'first_documented' or 'strict'")
     g['hours_since_intubation'] = (g['abg_dttm'] - g['intubation_local']) / pd.Timedelta(hours=1)
-    g['meets_physiology'] = (g['pf_ratio'] <= pf_max) & (g['fio2_set'] >= fio2_min) & (g['peep_set'] >= peep_min)
-    tod = g['abg_dttm'] - g['abg_dttm'].dt.normalize()
-    g['in_window'] = (tod >= pd.Timedelta(hours=start_hour)) & (tod < pd.Timedelta(hours=end_hour))
-    g['supine'] = g['last_position'] == 'not_prone'
+    fio2 = g['fio2_window_max'] if 'fio2_window_max' in g else g['fio2_set']
+    peep = g['peep_window_max'] if 'peep_window_max' in g else g['peep_set']
+    g['meets_physiology'] = (g['pf_ratio'] <= pf_max) & (fio2 >= fio2_min) & (peep >= peep_min)
+    if start_hour is None or end_hour is None:
+        g['in_window'] = True
+    else:
+        tod = g['abg_dttm'] - g['abg_dttm'].dt.normalize()
+        g['in_window'] = (tod >= pd.Timedelta(hours=start_hour)) & (tod < pd.Timedelta(hours=end_hour))
+    lp = g['last_position']
+    stale = pd.Series(False, index=g.index)
+    if max_position_age_hours is not None and 'last_pos_dttm' in g:
+        stale = (lp == 'prone') & ((g['abg_dttm'] - g['last_pos_dttm']) > pd.Timedelta(hours=max_position_age_hours))
+    g['prone_at_gas'] = (lp == 'prone') & ~stale
+    if supine_rule == 'strict':
+        g['supine'] = (lp == 'not_prone') | stale
+    else:
+        first = g['first_position'] if 'first_position' in g else pd.Series(np.nan, index=g.index)
+        g['supine'] = (lp == 'not_prone') | stale | (lp.isna() & (first != 'prone'))
     g['qualifying'] = g['meets_physiology'] & g['in_window'] & g['supine']
     return g
 
@@ -145,20 +229,6 @@ def mark_day_one(days):
     return days
 
 
-def add_day_complete(days, info):
-    """day_complete = credited, or the rest of the local day was observable: the vent episode, ECMO, discharge and
-    death did not cut it short. info: HOSP, ep1_end_local, discharge_local, death_date, ecmo_first_dttm.
-    death_date is a DATE: CLIF death_dttm is set to 00:00 of the day of death, so it is compared by date only (a
-    timestamp comparison would end the window at midnight of the death day)."""
-    d = days.merge(info[[HOSP, 'ep1_end_local', 'discharge_local', 'death_date', 'ecmo_first_dttm']], on=HOSP, how='left')
-    ends = d[['day_end', 'ep1_end_local', 'discharge_local', 'ecmo_first_dttm']].min(axis=1)
-    died_that_day = d['death_date'].notna() & (pd.to_datetime(d['death_date']).dt.normalize() == d['date'])
-    # ep1_end_local is the END of the last ventilated hour (hh:59:59), so vent through hour 23 observed the whole day:
-    # allow one second of slack before calling the day cut short
-    d['day_complete'] = d['prone_credit'] | ((ends >= d['day_end'] - pd.Timedelta(seconds=1)) & ~died_that_day)
-    return d.drop(columns=['ep1_end_local', 'discharge_local', 'death_date', 'ecmo_first_dttm'])
-
-
 # ----------------------------------------------------------------------------------------------------------------
 # Cohort entry gate (patient level)
 # ----------------------------------------------------------------------------------------------------------------
@@ -185,7 +255,7 @@ ENTRY_COLUMNS = [HOSP, 'first_qualifying_gas_dttm', 'prone_entry_first_in_window
 
 
 def entry_gate(g, position, episodes, prone_rule='any_record', first_within_hours=36, second_min_hours=12, second_max_hours=24,
-               proned_within_hours=24, procedural=None, procedural_hours=48):
+               proned_within_hours=24, procedural=None, procedural_hours=48, procedural_exclude=True):
     """Day-one cohort entry, one row per hospitalization with a qualifying measurement after intubation. Uses gases that meet the
     PHYSIOLOGY only (any hour, prone or supine).
       first_in_window: the FIRST qualifying measurement is within first_within_hours of intubation (hours 0 up to, not including, 36)
@@ -194,7 +264,7 @@ def entry_gate(g, position, episodes, prone_rule='any_record', first_within_hour
                          prone_rule = 'any_record': any prone position record in [gas, gas + 24 h], or already prone at the gas
                          prone_rule = 'new_start':  a new prone episode starts in [gas, gas + 24 h]
       procedural:      a procedural ADT stay overlapping [first - procedural_hours, first] -> excluded
-      entry = (sustained or proned24) and not procedural
+      entry = (sustained or proned24) and not procedural   (procedural_exclude=False: the flag is still computed but nobody is excluded)
     procedural: DataFrame HOSP, in_dttm, out_dttm of procedural-location stays (optional)."""
     if prone_rule not in ('any_record', 'new_start'):
         raise ValueError("prone_rule must be 'any_record' or 'new_start'")
@@ -222,8 +292,91 @@ def entry_gate(g, position, episodes, prone_rule='any_record', first_within_hour
         hit = m[(m['in_dttm'] <= m['first_qualifying_gas_dttm'])
                 & (m['out_dttm'] >= m['first_qualifying_gas_dttm'] - pd.Timedelta(hours=procedural_hours))]
         out['prone_entry_procedural'] = out[HOSP].isin(hit[HOSP].unique())
-    out['prone_cohort_entry'] = (out['prone_entry_sustained'] | out['prone_entry_proned24']) & ~out['prone_entry_procedural']
+    drop = out['prone_entry_procedural'] if procedural_exclude else pd.Series(False, index=out.index)
+    out['prone_cohort_entry'] = (out['prone_entry_sustained'] | out['prone_entry_proned24']) & ~drop
     return out[ENTRY_COLUMNS]
+
+
+TIME0_COLUMNS = [HOSP, 'first_qualifying_gas_dttm', 'first_qualifying_gas_hours', 'criteria_met_dttm', 'criteria_met_hours', 'entry_path',
+                 'prone_entry_sustained', 'prone_entry_nonsustained', 'prone_entry_procedural', 'time0_window_end', 'prone_cohort_entry']
+
+
+def _procedural_flag(first_gas, procedural, procedural_hours):
+    """first_gas: HOSP, first_qualifying_gas_dttm. True where a procedural ADT stay overlaps [first gas - hours, first gas]."""
+    flag = pd.Series(False, index=first_gas.index)
+    if procedural is not None and len(procedural):
+        m = first_gas[[HOSP, 'first_qualifying_gas_dttm']].merge(procedural[[HOSP, 'in_dttm', 'out_dttm']], on=HOSP)
+        hit = m[(m['in_dttm'] <= m['first_qualifying_gas_dttm'])
+                & (m['out_dttm'] >= m['first_qualifying_gas_dttm'] - pd.Timedelta(hours=procedural_hours))]
+        flag = first_gas[HOSP].isin(hit[HOSP].unique())
+    return flag
+
+
+def time0_gate(g, position, episodes=None, prone_rule='any_record', bin1_end_hours=36, bin2_end_hours=72, proned_within_hours=24,
+               window_hours=72, after_criteria_hours=24, procedural=None, procedural_hours=48, procedural_exclude=False):
+    """Time 0 entry, Barker's windows (Nick 11/10; Casey 11/11). Uses gases that meet the physiology alone (any hour, prone or supine).
+      sustained:    a physiology gas in [0, 36) h after intubation AND one in [36, 72] h. criteria_met = the FIRST gas in [36, 72].
+      nonsustained: a physiology gas in [0, 72] h with the patient proned within 24 h of it (prone_rule 'any_record': any prone record in
+                    [gas, gas + 24 h] or already prone at the gas; 'new_start': a new episode starts in that window).
+                    criteria_met = the first such gas. No second gas is required.
+      Sustained takes precedence. time0_window_end = max(intubation + 72 h, criteria_met + 24 h) (Barker: proned within 72 h of intubation or
+      24 h of meeting criteria, whichever is later).
+    first_qualifying_gas_dttm is the first physiology gas after intubation (the covariate anchor). The procedural-location overlap in the 48 h
+    before it is computed as a FLAG only (prone_entry_procedural); procedural_exclude=True would also exclude (dropped 11/11, Nick: not in Barker).
+    One row per hospitalization with a physiology gas after intubation. entry_path is None when neither route is met."""
+    if prone_rule not in ('any_record', 'new_start'):
+        raise ValueError("prone_rule must be 'any_record' or 'new_start'")
+    p = g[g['meets_physiology'] & (g['hours_since_intubation'] >= 0)].sort_values('abg_dttm')
+    if p.empty:
+        return pd.DataFrame(columns=TIME0_COLUMNS)
+    first = (p.drop_duplicates(HOSP, keep='first')[[HOSP, 'abg_dttm', 'hours_since_intubation', 'intubation_local']]
+             .rename(columns={'abg_dttm': 'first_qualifying_gas_dttm', 'hours_since_intubation': 'first_qualifying_gas_hours'})
+             .reset_index(drop=True))
+    h = p['hours_since_intubation']
+    b1 = p[h < bin1_end_hours].drop_duplicates(HOSP)[[HOSP]].assign(has_bin1=True)
+    b2 = (p[(h >= bin1_end_hours) & (h <= bin2_end_hours)].drop_duplicates(HOSP, keep='first')[[HOSP, 'abg_dttm']]
+          .rename(columns={'abg_dttm': 'bin2_first_dttm'}))
+    # nonsustained: first gas in [0, 72] with proned within 24 h
+    w = p[h <= bin2_end_hours].copy()
+    if prone_rule == 'any_record':
+        recs = {k: np.sort(v['pos_dttm'].values.astype('datetime64[ns]')) for k, v in position[position['position_category'] == 'prone'].groupby(HOSP)}
+        proned = _any_time_in_window(recs, w[HOSP].values, w['abg_dttm'].values, proned_within_hours) | w['prone_at_gas'].to_numpy(dtype=bool)
+    else:
+        starts = {k: np.sort(v['episode_start'].values.astype('datetime64[ns]')) for k, v in episodes.groupby(HOSP)}
+        proned = _any_time_in_window(starts, w[HOSP].values, w['abg_dttm'].values, proned_within_hours)
+    non = (w[proned].drop_duplicates(HOSP, keep='first')[[HOSP, 'abg_dttm']].rename(columns={'abg_dttm': 'nonsust_first_dttm'}))
+    out = first.merge(b1, on=HOSP, how='left').merge(b2, on=HOSP, how='left').merge(non, on=HOSP, how='left')
+    out['has_bin1'] = out['has_bin1'].fillna(False).astype(bool)
+    out['prone_entry_sustained'] = out['has_bin1'] & out['bin2_first_dttm'].notna()
+    out['prone_entry_nonsustained'] = out['nonsust_first_dttm'].notna()
+    out['entry_path'] = np.where(out['prone_entry_sustained'], 'sustained', np.where(out['prone_entry_nonsustained'], 'nonsustained', None))
+    out['criteria_met_dttm'] = out['bin2_first_dttm'].where(out['prone_entry_sustained'], out['nonsust_first_dttm'])
+    out['criteria_met_hours'] = (out['criteria_met_dttm'] - out['intubation_local']) / pd.Timedelta(hours=1)
+    out['time0_window_end'] = np.maximum((out['intubation_local'] + pd.Timedelta(hours=window_hours)).values,
+                                         (out['criteria_met_dttm'] + pd.Timedelta(hours=after_criteria_hours)).values)
+    out.loc[out['criteria_met_dttm'].isna(), 'time0_window_end'] = pd.NaT
+    out['prone_entry_procedural'] = _procedural_flag(out, procedural, procedural_hours)
+    entry = out['entry_path'].notna()
+    excluded = out['prone_entry_procedural'] if procedural_exclude else pd.Series(False, index=out.index)
+    out['prone_cohort_entry'] = entry & ~excluded
+    return out[TIME0_COLUMNS]
+
+
+def late_onset_entry(g, min_hours=12, max_hours=48):
+    """Late-onset entry to the shift phase (Nick 11/10, N4): the earliest physiology gas that has an EARLIER physiology gas between
+    min_hours and max_hours before it (both ends inclusive). Returns HOSP, late_entry_dttm (that second gas). Callers keep only hospitalizations
+    that did not pass the Time 0 gate."""
+    p = g[g['meets_physiology'] & (g['hours_since_intubation'] >= 0)].sort_values('abg_dttm')
+    rows = []
+    lo, hi = np.timedelta64(int(round(min_hours * 3600)), 's'), np.timedelta64(int(round(max_hours * 3600)), 's')
+    for k, v in p.groupby(HOSP):
+        ts = np.sort(v['abg_dttm'].values.astype('datetime64[ns]'))
+        for t2 in ts:
+            j = int(np.searchsorted(ts, t2 - hi, side='left'))
+            if j < len(ts) and ts[j] <= t2 - lo:
+                rows.append((k, pd.Timestamp(t2)))
+                break
+    return pd.DataFrame(rows, columns=[HOSP, 'late_entry_dttm'])
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -271,39 +424,3 @@ def value_in_interval(days, intervals, value_col, out_col, time_col='first_gas_d
     m = m[(m['in_dttm'] <= m[time_col]) & (m[time_col] < m['out_dttm'])].sort_values('in_dttm').drop_duplicates('index', keep='last')
     d[out_col] = d.index.map(m.set_index('index')[out_col])
     return d
-
-
-# ----------------------------------------------------------------------------------------------------------------
-# Timing diagnostics for the midnight-window discussion (11/03): no rule changes, counts only
-# ----------------------------------------------------------------------------------------------------------------
-def timing_diagnostics(days, episodes, afternoon_hour=12, early_hours=6):
-    """Counts for the credit-window discussion. days: qualifying_days() output (needs first_gas_dttm, prone_credit, day_end).
-      first gas at/after afternoon_hour: days whose clock to midnight is short (a 16:00 gas has ~8 h, an 08:00 gas ~16 h)
-      ding days proned within early_hours after midnight: a ding that a window ending at 06:00 would have credited. Those pronings are
-      credited under the current rule to NO ONE on the gas day, and the next day's attending (not the one who saw the gas) owns the day
-      they happen on.
-    Also returns the first-gas hour table and every prone-episode start between 00:00 and early_hours (any cause)."""
-    d = days.copy()
-    hour = d['first_gas_dttm'].dt.hour
-    out = dict(opportunity_days=len(d),
-               first_gas_at_or_after_noon=int((hour >= afternoon_hour).sum()),
-               first_gas_at_or_after_14=int((hour >= 14).sum()),
-               credited_first_gas_before_noon=int((d['prone_credit'] & (hour < afternoon_hour)).sum()),
-               days_first_gas_before_noon=int((hour < afternoon_hour).sum()),
-               credited_first_gas_at_or_after_noon=int((d['prone_credit'] & (hour >= afternoon_hour)).sum()))
-    starts = {k: np.sort(v['episode_start'].values.astype('datetime64[ns]')) for k, v in episodes.groupby(HOSP)}
-    empty = np.array([], dtype='datetime64[ns]')
-    ding = d[~d['prone_credit']]
-    n = 0
-    for pid, end in zip(ding[HOSP].values, ding['day_end'].values.astype('datetime64[ns]')):
-        s = starts.get(pid, empty)
-        j = int(np.searchsorted(s, end, side='left'))
-        n += int(j < len(s) and s[j] < end + np.timedelta64(int(early_hours * 3600), 's'))
-    out['ding_days_proned_within_early_hours_after_midnight'] = n
-    out['ding_days'] = len(ding)
-    es = episodes['episode_start']
-    out['prone_episode_starts_total'] = len(episodes)
-    out['prone_episode_starts_midnight_to_early_hours'] = int((es.dt.hour < early_hours).sum())
-    by_hour = pd.DataFrame({'first_gas_hour': hour, 'credit': d['prone_credit']}).groupby('first_gas_hour')['credit'].agg(['size', 'sum'])
-    by_hour.columns = ['opportunity_days', 'credited_days']
-    return out, by_hour.reset_index()

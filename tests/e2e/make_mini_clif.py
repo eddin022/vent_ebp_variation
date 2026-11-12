@@ -10,10 +10,12 @@ rng=np.random.default_rng(7)
 L=lambda s: pd.Timestamp(s,tz=TZ)
 NP=10; eff_prone=rng.normal(0,.9,NP); eff_sup=rng.normal(0,.8,NP); eff_sbt=rng.normal(0,.8,NP); eff_glu=rng.normal(0,.5,NP)
 plogis=lambda x:1/(1+np.exp(-x))
-hosp=[];resp=[];hourly=[];labs=[];vit=[];prov=[];pos=[];medc=[];medi=[];adt=[];pat=[];micro=[]
+hosp=[];resp=[];hourly=[];labs=[];vit=[];prov=[];pos=[];medc=[];medi=[];adt=[];pat=[];micro=[];cstat=[]
 for k in range(1,N+1):
     h=f'H{k:04d}_x'; pid=f'PT{k:04d}'
     hrs=int(rng.integers(30,130)); t0=L('2011-03-02 08:00')+pd.Timedelta(days=int(rng.integers(0,3000)),hours=int(rng.integers(0,6)))
+    if k%20==0: t0=t0.tz_convert(TZ).normalize()+pd.Timedelta(hours=23)         # intubated at 23:00 (the old daily table made a phantom row before day one)
+    elif k%20==10: t0=t0.tz_convert(TZ).normalize()+pd.Timedelta(hours=5)       # intubated at 05:00 (belongs to the previous 07:00 shift)
     times=pd.date_range(t0,periods=hrs,freq='h'); age=int(rng.integers(19,90))
     hosp.append(dict(hospitalizations_joined_id=h,patient_id=pid,admission_dttm=t0-pd.Timedelta(days=1),discharge_dttm=t0+pd.Timedelta(hours=hrs+60),age_at_admission=age,elix_vw=int(rng.integers(0,15)),admission_type_category='ed',discharge_category='Expired' if rng.random()<.2 else 'Home'))
     pat.append(dict(mdm_link_id=pid,sex_category=rng.choice(['Female','Male']),language_category='English',race_category=rng.choice(['White','Black or African American','Other'],p=[.7,.2,.1]),ethnicity_category='Non-Hispanic',death_dttm=pd.NaT,birth_date=pd.Timestamp('1950-01-01')))
@@ -26,18 +28,22 @@ for k in range(1,N+1):
         adt.append(dict(hospitalizations_joined_id=h,in_dttm=t0-pd.Timedelta(hours=10),out_dttm=t0-pd.Timedelta(hours=8),location_category='procedural',location_type=None,hospital_id='H1'))
     days=sorted({t.tz_convert(TZ).normalize() for t in times})
     day_prov={d:int(rng.integers(0,NP)) for d in days}
-    psdays={d for d in days[1:] if rng.random()<.4}      # pressure-support days with no set tidal volume
+    psdays={d for d in days[1:] if rng.random()<plogis(-.4+eff_sbt[day_prov[d]])}      # pressure-support days (a charted trial) with no set tidal volume; the attending's tendency decides how often (the PS/PEEP limits are no longer applied)
     aclow={d for d in days[1:] if d not in psdays and rng.random()<.35}   # low FiO2/PEEP on a volume mode: SBT-eligible but no charted trial
     ps_val={d:(5. if rng.random()<plogis(.3+eff_sbt[day_prov[d]]) else 14.) for d in days}   # low support (SBT-like) vs higher support
-    pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,position_category='not_prone'))
+    if k%53==0:                                                                   # arrives prone (the first-ever position record is prone), flipped supine 6 h later
+        pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0+pd.Timedelta(hours=6),position_category='not_prone'))
+    else:
+        pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,position_category='not_prone'))
     for n_t,t in enumerate(times):
         loc=t.tz_convert(TZ); dn=loc.normalize(); ps=dn in psdays; low=ps or (dn in aclow)
         trach_flag=1 if (trach_start or (trach_at is not None and t>=trach_at and rng.random()<.5)) else 0     # sparse flag after the trach: not every row carries it
         resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=t,device_category='IMV',tracheostomy=trach_flag,tidal_volume_set=np.nan if ps else 450.0,tidal_volume_obs=480.0,fio2_set=.4 if low else .8,peep_set=5. if low else 8.,
                          mode_category='pressure support/cpap' if ps else 'assist control-volume control',mode_name='ps' if ps else 'ac/vc',pressure_support_set=ps_val[dn] if ps else np.nan))
         hourly.append(dict(hospitalizations_joined_id=h,recorded_date=loc.date(),recorded_hour=loc.hour,device_category='imv',vent_episode_id='1',vent_episode_duration_hours=float(hrs),location_category='icu',ibw=60.,hospital_id=hid if n_t<30 else hid_late,fio2_set=.4 if low else .8,peep_set=5. if low else 8.))
-        pidx=day_prov.get(dn,0)
-        prov.append(dict(hospitalizations_joined_id=h,hospitalization_id=h+'_1',recorded_date=loc.date(),recorded_hour=loc.hour,prov_npi_shifted='P1' if loc.hour<12 else f'Q{pidx}',prov_name_shifted='n',prov_spec_shifted='pulm'))
+        sdn=dn if loc.hour>=7 else dn-pd.Timedelta(days=1)            # 7a-7a: the shifted provider column
+        pidx=day_prov.get(sdn,day_prov[days[0]])
+        prov.append(dict(hospitalizations_joined_id=h,hospitalization_id=h+'_1',recorded_date=loc.date(),recorded_hour=loc.hour,prov_npi_shifted=f'Q{pidx}',prov_name_shifted='n',prov_spec_shifted='pulm'))
     if rng.random()<.8 and not trach_start and trach_at is None:         # extubated to a nasal cannula within the hour after the last IMV record
         resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=times[-1]+pd.Timedelta(hours=1),device_category='Nasal Cannula',tracheostomy=0,tidal_volume_set=np.nan,tidal_volume_obs=np.nan,fio2_set=.4,peep_set=np.nan,mode_category=None,mode_name=None,pressure_support_set=np.nan))
     for d in days:
@@ -64,8 +70,10 @@ for k in range(1,N+1):
                 pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=gh+1),position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=gh+10),position_category='not_prone'))
     vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,vital_category='height_cm',vital_value=float(rng.normal(170,9)))); vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,vital_category='weight_kg',vital_value=float(rng.normal(82,18))))
     micro.append(dict(patient_id=pid,collect_dttm=t0,organism_category='influenza',result_category='not detected'))
+    if k%37==0: cstat.append(dict(patient_id=pid,start_dttm=t0+pd.Timedelta(hours=hrs),code_status_category='AND'))      # comfort care around the extubation
+    if k%10==0: medi.append(dict(hospitalizations_joined_id=h,admin_dttm=t0+pd.Timedelta(hours=3),med_category='pantoprazole',med_group='ppi',med_dose='40',mar_action_category='not_given'))   # a held dose
 def w(rows,name): pd.DataFrame(rows).to_parquet(f'{OUT}/{name}.parquet')
-w(hosp,'hosp');w(resp,'resp');w(hourly,'hourly');w(labs,'labs');w(vit,'vitals');w(prov,'provider');w(pos,'position');w(medi,'medi');w(adt,'adt');w(pat,'patient');w(micro,'micro')
+w(cstat,'code_status');w(hosp,'hosp');w(resp,'resp');w(hourly,'hourly');w(labs,'labs');w(vit,'vitals');w(prov,'provider');w(pos,'position');w(medi,'medi');w(adt,'adt');w(pat,'patient');w(micro,'micro')
 pd.DataFrame([dict(hospitalizations_joined_id='H0001_x',admin_dttm=L('2011-03-02 08:00'),med_category='x',med_group='x',med_dose='0',mar_action_category='given')]).to_parquet(f'{OUT}/medc.parquet')
 pd.DataFrame([dict(hospitalization_id='ZZZ_x_1',recorded_dttm=L('2030-01-01 00:00'),mcs_group='ecmo')]).to_parquet(f'{OUT}/ecmo.parquet')
 import json

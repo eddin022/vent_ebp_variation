@@ -70,23 +70,10 @@ def test_physiology_thresholds():
     g, _, _ = run(gas([(t(1, '09:00'), 150), (t(1, '10:00'), 151), (t(1, '11:00'), 100, 0.8, 4), (t(1, '12:00'), 100, 0.55, 8), (t(1, '13:00'), 100, 0.6, 5)]), p)
     assert g['qualifying'].tolist() == [True, False, False, False, True]
 
-def test_no_earlier_position_record_is_excluded():
-    g, _, d = run(gas([(t(1, '10:00'), 100)]), pos([(t(1, '11:00'), 'not_prone')]))
-    assert d.empty and g['last_position'].isna().all()
-
 def test_several_gases_first_one_sets_the_clock_and_diagnostic():
     p = pos([(t(1, '00:00'), 'not_prone'), (t(1, '09:00'), 'prone'), (t(1, '12:00'), 'not_prone')])
     g, eps, d = run(gas([(t(1, '08:00'), 100), (t(1, '13:00'), 100)]), p)
     assert len(d) == 1 and d.loc[0, 'n_qualifying_gases'] == 2 and d.loc[0, 'prone_credit'] and d.loc[0, 'n_gases_after_prone_start'] == 1
-
-def test_pairing_uses_the_hour_containing_the_draw():
-    po2 = pd.DataFrame([dict(hospitalizations_joined_id='A', abg_dttm=t(1, '10:30'), po2_arterial=70.0)])
-    hourly = pd.DataFrame([dict(hospitalizations_joined_id='A', hour_ts=t(1, '10:00'), fio2_set=0.8, peep_set=8),
-                           dict(hospitalizations_joined_id='A', hour_ts=t(1, '11:00'), fio2_set=1.0, peep_set=14)])
-    out = pdy.pair_gases_with_vent_hour(po2, hourly)
-    assert out.loc[0, 'fio2_set'] == 0.8 and abs(out.loc[0, 'pf_ratio'] - 87.5) < 1e-9
-    far = po2.assign(abg_dttm=t(1, '13:30'))                    # 2.5 h after the last hourly row -> no pair
-    assert pdy.pair_gases_with_vent_hour(far, hourly).empty
 
 def test_ecmo_trach_cut():
     gs = pd.concat([gas([(t(1, '10:00'), 100), (t(2, '10:00'), 100)]), gas([(t(1, '10:00'), 100)], pid='B')])
@@ -177,24 +164,6 @@ def test_day_one_flag_and_hours_since_intubation():
     d = pdy.mark_day_one(d)
     assert d['prone_day_one'].tolist() == [True, False] and d['hours_since_intubation_first'].tolist() == [34.0, 82.0]
 
-def test_day_complete():
-    p = pos([(t(1, '00:00'), 'not_prone')])
-    g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
-    ok = dict(hospitalizations_joined_id='A', ep1_end_local=t(5), discharge_local=t(9), death_date=pd.NaT, ecmo_first_dttm=pd.NaT)
-    def dc(**kw): return pdy.add_day_complete(d, pd.DataFrame([{**ok, **kw}])).loc[0, 'day_complete']
-    assert dc()
-    assert not dc(ep1_end_local=t(1, '15:00'))                  # extubated that afternoon
-    assert not dc(discharge_local=t(1, '18:00'))
-    assert not dc(ecmo_first_dttm=t(1, '20:00'))
-    assert not dc(death_date=t(1))                              # died that day; death_dttm itself is 00:00 and is not compared
-    assert dc(death_date=t(4))                                   # died days later: the day was fully observed
-
-def test_credited_day_is_complete_even_if_cut_short():
-    p = pos([(t(1, '00:00'), 'not_prone'), (t(1, '11:00'), 'prone')])
-    g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
-    out = pdy.add_day_complete(d, pd.DataFrame([dict(hospitalizations_joined_id='A', ep1_end_local=t(1, '12:00'), discharge_local=t(9), death_date=pd.NaT, ecmo_first_dttm=pd.NaT)]))
-    assert out.loc[0, 'day_complete']
-
 def test_hospitalizations_do_not_interact():
     gs = pd.concat([gas([(t(1, '10:00'), 100)], pid='A'), gas([(t(1, '10:00'), 100)], pid='B')])
     p = pd.concat([pos([(t(1, '06:00'), 'not_prone'), (t(1, '11:00'), 'prone')], 'A'), pos([(t(1, '06:00'), 'not_prone')], 'B')])
@@ -226,19 +195,10 @@ def test_first_gas_with_no_position_record_keeps_its_own_position_in_entry_gate(
 def test_no_qualifying_gases_gives_empty_but_well_formed_tables():
     g, eps, d = run(gas([(t(1, '10:00'), 300)]), pos([(t(1, '06:00'), 'not_prone')]))
     assert d.empty and {'prone_credit', 'prone_opportunity', 'n_gases_after_prone_start', 'credit_start'} <= set(d.columns)
-    d = pdy.add_day_complete(pdy.mark_day_one(d), pd.DataFrame([dict(hospitalizations_joined_id='A', ep1_end_local=t(5), discharge_local=t(9), death_date=pd.NaT, ecmo_first_dttm=pd.NaT)]))
-    assert d.empty and 'day_complete' in d.columns
+    d = pdy.mark_day_one(d)
+    assert d.empty and 'prone_day_one' in d.columns
     gate_ = pdy.entry_gate(g, pos([(t(1, '06:00'), 'not_prone')]), eps)
     assert gate_.empty and 'prone_cohort_entry' in gate_.columns
-
-def test_vent_through_the_last_hour_of_the_day_is_a_complete_day():
-    # ep1_end_local is the END of the last ventilated hour (23:59:59 for hour 23): vent through hour 23 observed the whole day
-    p = pos([(t(1, '00:00'), 'not_prone')])
-    g, eps, d = run(gas([(t(1, '10:00'), 100)]), p)
-    out = pdy.add_day_complete(d, pd.DataFrame([dict(hospitalizations_joined_id='A', ep1_end_local=t(1, '23:59') + pd.Timedelta(seconds=59), discharge_local=t(9), death_date=pd.NaT, ecmo_first_dttm=pd.NaT)]))
-    assert out.loc[0, 'day_complete']
-    out = pdy.add_day_complete(d, pd.DataFrame([dict(hospitalizations_joined_id='A', ep1_end_local=t(1, '22:59') + pd.Timedelta(seconds=59), discharge_local=t(9), death_date=pd.NaT, ecmo_first_dttm=pd.NaT)]))
-    assert not out.loc[0, 'day_complete']
 
 def test_same_timestamp_prone_and_not_prone_does_not_crash_and_is_deterministic():
     p = pos([(t(1, '10:00'), 'not_prone'), (t(1, '10:00'), 'prone')])
@@ -319,21 +279,6 @@ def test_episode_gap_any_supine_record_starts_a_new_episode():
     p = pos([(t(1, '08:00'), 'prone'), (t(1, '08:05'), 'not_prone'), (t(1, '08:06'), 'prone')])
     eps = pdy.build_prone_episodes(p)
     assert len(eps) == 2
-
-def test_timing_diagnostics_counts_afternoon_gases_and_post_midnight_pronings():
-    # A: 16:00 gas, proned 00:10 next day -> ding that a 06:00 window would credit.  B: 08:00 gas, proned 09:00 -> credit.
-    # C: 13:00 gas, never proned -> ding, afternoon.
-    p = pd.concat([pos([(t(1, '06:00'), 'not_prone'), (t(2, '00:10'), 'prone')], 'A'),
-                   pos([(t(1, '06:00'), 'not_prone'), (t(1, '09:00'), 'prone')], 'B'),
-                   pos([(t(1, '06:00'), 'not_prone')], 'C')])
-    gs = pd.concat([gas([(t(1, '16:00'), 100)], 'A'), gas([(t(1, '08:00'), 100)], 'B'), gas([(t(1, '13:00'), 100)], 'C')])
-    g, eps, d = run(gs, p)
-    out, by_hour = pdy.timing_diagnostics(d, eps)
-    assert out['opportunity_days'] == 3 and out['first_gas_at_or_after_noon'] == 2 and out['first_gas_at_or_after_14'] == 1
-    assert out['days_first_gas_before_noon'] == 1 and out['credited_first_gas_before_noon'] == 1 and out['credited_first_gas_at_or_after_noon'] == 0
-    assert out['ding_days'] == 2 and out['ding_days_proned_within_early_hours_after_midnight'] == 1
-    assert out['prone_episode_starts_total'] == 2 and out['prone_episode_starts_midnight_to_early_hours'] == 1
-    assert set(by_hour['first_gas_hour']) == {8, 13, 16}
 
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]

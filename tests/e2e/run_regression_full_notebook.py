@@ -55,7 +55,8 @@ pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor
 res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
 stopifnot(nrow(res) >= {15 if os.environ.get('EBP_SENSITIVITIES') == '1' else 5}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
-stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")))
+stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")),
+          file.exists(file.path(output_box_path, "for_nick", "prone_attending_counts_by_min_rows.csv")), file.exists(file.path(output_box_path, "for_nick", "attending_counts_by_min_rows_other_models.csv")))
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{

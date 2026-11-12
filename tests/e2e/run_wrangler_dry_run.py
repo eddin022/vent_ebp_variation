@@ -29,7 +29,7 @@ g.update(con=con,timezone=TZ,output_path=W+'/intermediate_outputs',output_box_pa
   cfg={'hospital_id_map':{'H1':'Hospital Ref','H2':'Hospital 1','H3':'Hospital 2'},'R_timezone':TZ},clif_path=CL,raw_path=W,db_path=CL,project_root=REPO,
   hourly_resp_path=f'{CL}/hourly.parquet',patient_path=f'{CL}/patient.parquet',hosp_path=f'{CL}/hosp.parquet',vitals_path=f'{CL}/vitals.parquet',
   provider_path=f'{CL}/provider.parquet',position_path=f'{CL}/position.parquet',meds_continuous_path=f'{CL}/medc.parquet',meds_intermittent_path=f'{CL}/medi.parquet',
-  labs_path=f'{CL}/labs.parquet',micro_non_culture_path=f'{CL}/micro.parquet',ecmo_path=f'{CL}/ecmo.parquet',resp_supp_path=f'{CL}/resp.parquet',adt_path=f'{CL}/adt.parquet')
+  labs_path=f'{CL}/labs.parquet',micro_non_culture_path=f'{CL}/micro.parquet',ecmo_path=f'{CL}/ecmo.parquet',resp_supp_path=f'{CL}/resp.parquet',adt_path=f'{CL}/adt.parquet',code_status_path=f'{CL}/code_status.parquet')
 _ids=sorted(pd.read_parquet(CL+'/hosp.parquet').hospitalizations_joined_id)
 pd.DataFrame(dict(hospitalizations_joined_id=_ids,diagnosis_code=['J96']*len(_ids))).assign(ccsr_category='RSP',ccsr_category_name='Respiratory').to_pickle(W+'/ppdx.pkl')
 hr=pd.read_parquet(f'{CL}/hourly.parquet')

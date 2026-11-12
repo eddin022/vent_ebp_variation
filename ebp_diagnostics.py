@@ -43,7 +43,7 @@ PRONE_MIN_ADMIT_YEAR = 2014
 PRONE_PF_MAX = 150            # PF <= 150, inclusive (Barker; matches PRONE_PF_MAX in the wrangler)
 PRONE_FIO2_MIN = 0.6
 PRONE_PEEP_MIN = 5
-MIN_PRONE_DAYS_NOTE = 'prone gate = prone_opportunity (qualifying supine daytime gas) and prone_cohort_entry (day-one gate)'
+MIN_PRONE_DAYS_NOTE = 'prone gate = prone_opportunity (a Time 0 row or a shift with a prone start / >= 4 h of in-state supine time), admit year >= 2014'
 
 HOSP_KEY = 'hospitalizations_joined_id'
 DATE_KEY = 'date'
@@ -78,7 +78,6 @@ MISSINGNESS_COLUMNS = CONTINUOUS_COLUMNS + [
 # Views produced by the wrangler's DuckDB section: name -> {flag label: SQL boolean expression over the view}
 VIEW_FLAGS = {
     'sbt': {'sbt_eligible': 'sbt_eligible', 'sbt_performed': 'sbt_performed'},
-    'sup': {'sup': 'sup'},
     'hypoglycemia': {'hypoglycemia': 'hypoglycemia'},
     'hyperglycemia': {'hyperglycemia': 'hyperglycemia', 'glucose_measured_day': 'glucose_n_readings >= 1'},
     'paralytic_meds': {'paralytic_meds': 'paralytic_meds'},
@@ -188,37 +187,41 @@ def ebp_definitions(df):
                     flag_is_adverse=False)
 
     def sup():
+        # one row per hospitalization on IMV at hour 48; the attending is the provider at the first given dose (credit) or at hour 48 (ding)
         flag = _bool(df['sup'])
-        return dict(gate=_bool(df['vent_episode_duration_48hr_min']), flag=flag, modeled=flag,
-                    modeled_name='sup', flag_is_adverse=False)
+        return dict(gate=_bool(df['sup_row']), flag=flag, modeled=flag, modeled_name='sup', flag_is_adverse=False, provider_col='sup_provider')
 
     def glucose(flag_col, modeled_name):
         def build():
             flag = _bool(df[flag_col])
-            gate = _num(df, 'glucose_n_readings') >= 1
+            gate = (_num(df, 'glucose_n_readings') >= 1) & _bool(df['glucose_shift_eligible'])     # a reading in the shift AND >= 4 h on the ventilator
             return dict(gate=gate.fillna(False), flag=flag, modeled=~flag, modeled_name=modeled_name,
                         flag_is_adverse=True)
         return build
 
+    def _prone(extra=None, phase=None):
+        # Primary prone model = Time 0 rows plus shift rows; secondary = Time 0 rows only (Barker replication). The model outcome is prone_credit and the
+        # attending is prone_provider (the credited attending, or the shift's provider for a ding).
+        flag = _bool(df['prone_credit'])
+        gate = _bool(df['prone_opportunity'])
+        if phase is not None:
+            gate = gate & (df['prone_phase'] == phase)
+        if 'admit_year' in df.columns:
+            gate = gate & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
+        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_credit', flag_is_adverse=False, provider_col='prone_provider')
+
     def prone():
-        # Day-level prone model: a day is an opportunity when a supine daytime gas meets the physiology (wrangler),
-        # and the hospitalization passed the day-one entry gate. The model outcome is prone_credit.
-        flag = _bool(df['prone_credit'])
-        gate = _bool(df['prone_opportunity']) & _bool(df['prone_cohort_entry'])
-        if 'admit_year' in df.columns:
-            gate = gate & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
-        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_credit', flag_is_adverse=False)
+        return _prone()
 
-    def prone_day_one():
-        flag = _bool(df['prone_credit'])
-        gate = _bool(df['prone_opportunity']) & _bool(df['prone_cohort_entry']) & _bool(df['prone_day_one'])
-        if 'admit_year' in df.columns:
-            gate = gate & (_num(df, 'admit_year') >= PRONE_MIN_ADMIT_YEAR)
-        return dict(gate=gate.fillna(False), flag=flag, modeled=flag, modeled_name='prone_credit', flag_is_adverse=False)
+    def prone_time0():
+        return _prone(phase='time0')
 
-    def sup72():
-        flag = _bool(df['sup72_outcome'])
-        return dict(gate=_bool(df['sup72_eligible']), flag=flag, modeled=flag, modeled_name='sup72_outcome', flag_is_adverse=False)
+    def prone_shift():
+        return _prone(phase='shift')
+
+    def sup_daily():
+        flag = _bool(df['sup_daily'])
+        return dict(gate=_bool(df['sup_daily_eligible']), flag=flag, modeled=flag, modeled_name='sup_daily', flag_is_adverse=False)
 
     def hyper_first_controlled():
         flag = _bool(df['hyperglycemia'])
@@ -231,18 +234,19 @@ def ebp_definitions(df):
                     flag_is_adverse=False)
 
     add('sbt', 'SBT (gate: sbt_eligible)', ['sbt_eligible', 'sbt_performed'], sbt)
-    add('sup', 'SUP (gate: vent episode >= 48 h)', ['sup', 'vent_episode_duration_48hr_min'], sup)
-    add('hypoglycemia', 'Hypoglycemia avoidance (gate: >= 1 glucose reading that day)',
-        ['hypoglycemia', 'glucose_n_readings'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
-    add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading that day)',
-        ['hyperglycemia', 'glucose_n_readings'], glucose('hyperglycemia', 'hyperglycemia_avoided'))
-    add('prone_day', f'Prone, day-level (gate: qualifying supine gas PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; '
-                     f'day-one entry gate; admit year>={PRONE_MIN_ADMIT_YEAR})',
-        ['prone_credit', 'prone_opportunity', 'prone_cohort_entry'], prone)
-    add('prone_day_one', 'Prone sensitivity: day one only (Barker-style, one row per patient)',
-        ['prone_credit', 'prone_opportunity', 'prone_cohort_entry', 'prone_day_one'], prone_day_one)
-    add('sup_hour_48_72', 'SUP sensitivity: one opportunity per patient (dose between vent hour 48 and 72)',
-        ['sup72_outcome', 'sup72_eligible'], sup72)
+    add('sup', 'SUP (one row per hospitalization on IMV at hour 48; gate: sup_row)', ['sup', 'sup_row', 'sup_provider'], sup)
+    add('hypoglycemia', 'Hypoglycemia avoidance (gate: >= 1 glucose reading in the shift and >= 4 h on the ventilator)',
+        ['hypoglycemia', 'glucose_n_readings', 'glucose_shift_eligible'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
+    add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading in the shift and >= 4 h on the ventilator)',
+        ['hyperglycemia', 'glucose_n_readings', 'glucose_shift_eligible'], glucose('hyperglycemia', 'hyperglycemia_avoided'))
+    add('prone', f'Prone, PRIMARY: Time 0 row + shift rows (Time 0: Barker windows, PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; admit year>={PRONE_MIN_ADMIT_YEAR})',
+        ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone)
+    add('prone_time0', 'Prone, SECONDARY: Time 0 rows only (Barker replication, one row per patient)',
+        ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone_time0)
+    add('prone_shift', 'Prone sensitivity: shift-phase rows only',
+        ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone_shift)
+    add('sup_daily_after_48', 'SUP sensitivity: daily model for shifts at or after hour 48 (any given dose in the shift)',
+        ['sup_daily', 'sup_daily_eligible'], sup_daily)
     add('hyperglycemia_first_controlled', 'Hyperglycemia sensitivity: days from the first glucose <= threshold',
         ['hyperglycemia', 'glucose_n_readings', 'on_or_after_first_glucose_le180'], hyper_first_controlled)
     add('paralytic', 'Paralytic use (all days; no model yet)', ['paralytic_meds'], paralytic)
@@ -250,11 +254,11 @@ def ebp_definitions(df):
 
 
 _USED_COLUMNS = set([HOSP_KEY, DATE_KEY, PROVIDER_KEY, 'mdm_link_id', 'hospital_id', 'admit_year', 'icu_type',
-                     'sbt_eligible', 'sbt_performed', 'sup', 'vent_episode_duration_48hr_min',
+                     'sbt_eligible', 'sbt_performed', 'sup', 'sup_row', 'sup_provider', 'sup_daily', 'sup_daily_eligible', 'vent_episode_duration_48hr_min',
+                     'prone_provider', 'prone_phase', 'prone_credit_inherit', 'prone_opportunity_inherit', 'glucose_shift_eligible', 'shift_vent_hours', 'sbt_e1', 'sbt_s2',
                      'vent_episode_duration_hours', 'hypoglycemia', 'hyperglycemia', 'glucose_n_readings',
                      'glucose_twa', 'glucose_covered_hours', 'prone_position', 'paralytic_meds', 'pf_ratio_paired_min',
-                     'vent_fio2_max', 'vent_peep_max', 'prone_opportunity', 'prone_credit', 'prone_cohort_entry', 'prone_day_one',
-                     'prone_day_complete', 'prone_entry_sustained', 'prone_entry_proned24', 'prone_entry_procedural', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sup72_eligible', 'sup72_outcome',
+                     'vent_fio2_max', 'vent_peep_max', 'prone_opportunity', 'prone_credit', 'sbt_performed_with_limits', 'sbt_performed_without_limits',
                      'on_or_after_first_glucose_le180', 'ever_glucose_le180']) | set(CONTINUOUS_COLUMNS) | set(MISSINGNESS_COLUMNS)
 
 
@@ -307,9 +311,10 @@ def table_funnel(df, defs):
     for key, d in defs.items():
         gate, flag, modeled = d['gate'], d['flag'], d['modeled']
         pmask = d['provider_mask']
-        per_prov = df[pmask].groupby(PROVIDER_KEY).size() if PROVIDER_KEY in df.columns else pd.Series(dtype=int)
+        pk = d.get('provider_col', PROVIDER_KEY)                 # prone and SUP rows carry their own attending column
+        per_prov = df[pmask].groupby(pk).size() if pk in df.columns else pd.Series(dtype=int)
         keep_prov = set(per_prov[per_prov >= MIN_PROVIDER_DAYS].index)
-        in_keep = gate & df[PROVIDER_KEY].isin(keep_prov) if PROVIDER_KEY in df.columns else gate
+        in_keep = gate & df[pk].isin(keep_prov) if pk in df.columns else gate
         steps = [
             ('1_all_days', pd.Series(True, index=df.index)),
             ('2_gate_days', gate),
@@ -318,13 +323,13 @@ def table_funnel(df, defs):
         for step, m in steps:
             raw.append(dict(
                 ebp=key, step=step, n_days=int(m.sum()), n_hospitalizations=_nunique(df, m, HOSP_KEY),
-                n_providers=_nunique(df, m, PROVIDER_KEY), n_flag_true=int((flag & m).sum()),
+                n_providers=_nunique(df, m, pk), n_flag_true=int((flag & m).sum()),
                 n_modeled_outcome_true=int((modeled & m).sum()),
             ))
         # flag outside the gate: should be 0 for sbt_performed (checked in integrity file); informative for the rest
         m = ~gate
         raw.append(dict(ebp=key, step='4_outside_gate_days', n_days=int(m.sum()),
-                        n_hospitalizations=_nunique(df, m, HOSP_KEY), n_providers=_nunique(df, m, PROVIDER_KEY),
+                        n_hospitalizations=_nunique(df, m, HOSP_KEY), n_providers=_nunique(df, m, pk),
                         n_flag_true=int((flag & m).sum()), n_modeled_outcome_true=int((modeled & m).sum())))
     if not raw:
         return pd.DataFrame()
@@ -386,9 +391,10 @@ def table_provider_distribution(df, defs):
         return pd.DataFrame()
     for key, d in defs.items():
         gate, pmask = d['gate'], d['provider_mask']
-        vol = df.loc[pmask, PROVIDER_KEY].value_counts()                  # days used for the provider-volume filter
+        pk = d.get('provider_col', PROVIDER_KEY)
+        vol = df.loc[pmask, pk].value_counts()                  # rows used for the provider-volume filter
         keep = set(vol[vol >= MIN_PROVIDER_DAYS].index)
-        sub = pd.DataFrame({'p': df.loc[gate, PROVIDER_KEY], 'm': d['modeled'][gate].astype(float)})
+        sub = pd.DataFrame({'p': df.loc[gate, pk], 'm': d['modeled'][gate].astype(float)})
         per_all = sub.groupby('p')['m'].agg(['size', 'mean'])
         per = per_all                                                     # every provider with >= 1 gate day
         ge = per_all[per_all.index.isin(keep)]                            # kept by the model's volume filter
@@ -496,9 +502,6 @@ def table_integrity(df, constants):
         check('sbt_limits_version_nested', 'sbt_performed_with_limits TRUE implies sbt_performed_without_limits TRUE (dropping the limits can only add credit)',
               ['sbt_performed_with_limits', 'sbt_performed_without_limits'],
               lambda: _bool(df['sbt_performed_with_limits']) & ~_bool(df['sbt_performed_without_limits']))
-    if 'prone_entry_procedural' in df.columns:
-        check('prone_procedural_excluded', 'a hospitalization flagged with a procedural location before its first qualifying gas never enters the prone cohort',
-              ['prone_entry_procedural', 'prone_cohort_entry'], lambda: _bool(df['prone_entry_procedural']) & _bool(df['prone_cohort_entry']))
     check('hypoglycemia_has_reading', 'hypoglycemia TRUE only on days with >= 1 glucose reading '
           '(violation suggests the date/time-zone differs between the hypoglycemia and hyperglycemia views)',
           ['hypoglycemia', 'glucose_n_readings'],
@@ -517,14 +520,22 @@ def table_integrity(df, constants):
           lambda: _bool(df['vent_episode_duration_48hr_min']) != (_num(df, 'vent_episode_duration_hours') >= 48))
     check('prone_credit_implies_opportunity', 'prone_credit TRUE only on prone_opportunity days',
           ['prone_credit', 'prone_opportunity'], lambda: _bool(df['prone_credit']) & ~_bool(df['prone_opportunity']))
-    check('prone_day_one_is_opportunity', 'prone_day_one TRUE only on prone_opportunity days',
-          ['prone_day_one', 'prone_opportunity'], lambda: _bool(df['prone_day_one']) & ~_bool(df['prone_opportunity']))
-    check('prone_day_one_unique', 'at most one prone_day_one day per hospitalization', ['prone_day_one', HOSP_KEY],
-          lambda: _bool(df['prone_day_one']) & df.assign(_d=_bool(df['prone_day_one'])).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
-    check('sup72_requires_72h', 'sup72_eligible only for hospitalizations with a vent episode >= 72 h',
-          ['sup72_eligible', 'vent_episode_duration_hours'], lambda: _bool(df['sup72_eligible']) & ~(_num(df, 'vent_episode_duration_hours') >= 72))
-    check('sup72_one_row_per_hosp', 'at most one sup72_eligible day per hospitalization', ['sup72_eligible', HOSP_KEY],
-          lambda: _bool(df['sup72_eligible']) & df.assign(_d=_bool(df['sup72_eligible'])).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
+    check('prone_time0_unique', 'at most one Time 0 prone row per hospitalization', ['prone_phase', 'prone_opportunity', HOSP_KEY],
+          lambda: (_bool(df['prone_opportunity']) & (df['prone_phase'] == 'time0')) & df.assign(_d=_bool(df['prone_opportunity']) & (df['prone_phase'] == 'time0')).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
+    check('prone_provider_present', 'every prone opportunity row has an attending', ['prone_opportunity', 'prone_provider'],
+          lambda: _bool(df['prone_opportunity']) & df['prone_provider'].isna())
+    check('prone_inherit_credit_superset', 'prone_credit TRUE implies prone_credit_inherit TRUE (the inherited-credit sensitivity only adds credit)',
+          ['prone_credit', 'prone_credit_inherit'], lambda: _bool(df['prone_credit']) & ~_bool(df['prone_credit_inherit']))
+    check('sup_row_requires_provider', 'a SUP row has an attending', ['sup_row', 'sup_provider'], lambda: _bool(df['sup_row']) & df['sup_provider'].isna())
+    check('sup_one_row_per_hosp', 'at most one sup_row per hospitalization', ['sup_row', HOSP_KEY],
+          lambda: _bool(df['sup_row']) & df.assign(_d=_bool(df['sup_row'])).groupby(HOSP_KEY)['_d'].transform('sum').gt(1))
+    check('sup_outcome_only_on_sup_rows', 'sup TRUE only on sup_row rows', ['sup', 'sup_row'], lambda: _bool(df['sup']) & ~_bool(df['sup_row']))
+    check('sup_row_needs_48h_vent', 'sup_row only for hospitalizations with a vent episode >= 48 h', ['sup_row', 'vent_episode_duration_hours'],
+          lambda: _bool(df['sup_row']) & ~(_num(df, 'vent_episode_duration_hours') >= 48))
+    check('shift_vent_hours_valid', 'shift_vent_hours between 1 and 25 (a DST shift has 25 h)', ['shift_vent_hours'],
+          lambda: (_num(df, 'shift_vent_hours') < 1) | (_num(df, 'shift_vent_hours') > 25))
+    check('sbt_e1_or_s2_for_every_row', 'every SBT row has screen 1 or screen 2 true', ['sbt_eligible', 'sbt_e1', 'sbt_s2'],
+          lambda: _bool(df['sbt_eligible']) & ~(_bool(df['sbt_e1']) | _bool(df['sbt_s2'])))
     check('first_controlled_implies_ever', 'on_or_after_first_glucose_le180 TRUE only when ever_glucose_le180',
           ['on_or_after_first_glucose_le180', 'ever_glucose_le180'], lambda: _bool(df['on_or_after_first_glucose_le180']) & ~_bool(df['ever_glucose_le180']))
     check('fio2_is_fraction', 'vent_fio2_max <= 1 (a value above 1 suggests FiO2 stored as a percent)',

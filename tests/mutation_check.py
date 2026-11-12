@@ -1,0 +1,58 @@
+"""Mutation check (Tier 2, plan section 4A): flip each key rule on purpose in a TEMPORARY copy of the code and confirm that at least one test fails. A rule whose mutation
+passes every test is a rule without a test. Run: python tests/mutation_check.py (about a minute). The repository files are never changed."""
+import os, shutil, subprocess, sys, tempfile
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+MODULES = ['prone_day.py', 'prone_shift.py', 'shift_logic.py', 'shift_models.py', 'prone_audit.py']
+PY_TESTS = ['test_prone_phase1.py', 'test_prone_shifts.py', 'test_prone_audit.py', 'test_sbt_shifts.py', 'test_sup_shifts.py', 'test_invariants.py']
+# (module, old text, new text, what the mutation breaks)
+MUTATIONS = [
+    ('prone_day.py', 'bin1_end_hours=36', 'bin1_end_hours=37', 'Barker bin 1 ends at 36 h'),
+    ('prone_day.py', 'bin2_end_hours=72', 'bin2_end_hours=73', 'Barker bin 2 ends at 72 h'),
+    ('prone_day.py', "g['meets_physiology'] = (g['pf_ratio'] <= pf_max)", "g['meets_physiology'] = (g['pf_ratio'] < pf_max)", 'PF <= 150 is inclusive'),
+    ('prone_day.py', "def pair_gases_with_vent_hour(po2, hourly, window='before_2h', hours=2):", "def pair_gases_with_vent_hour(po2, hourly, window='before_2h', hours=3):", 'settings window is 2 h'),
+    ('prone_day.py', "wk = [k for k in ks if (k <= 0 or window == 'both_2h')]", "wk = [k for k in ks]", 'FiO2 / PEEP only from the draw hour and the 2 h before'),
+    ('prone_shift.py', 'if merged and (s - merged[-1][1]) < gap:', 'if merged and (s - merged[-1][1]) <= gap:', 'a supine stretch of exactly 1 h does not merge'),
+    ('prone_shift.py', 'opp = credit or n_expo >= min_exposure_hours', 'opp = credit or n_expo > min_exposure_hours', 'the 4 h rule is inclusive'),
+    ('prone_shift.py', "& (g['pf_ratio'].to_numpy(dtype=float) > 150)) & ~on", "& (g['pf_ratio'].to_numpy(dtype=float) >= 150)) & ~on", 'the state ends at PF > 150, not >= 150'),
+    ('prone_shift.py', "who = start[1]", "who = gr['provider'].iloc[ii[ins][0]]", 'credit goes to the provider at the start hour'),
+    ('prone_shift.py', "                if not arrived and not carried:", "                if False:", 'a different attending who proned gets the row'),
+    ('shift_logic.py', 'SHIFT_START_HOUR = 7', 'SHIFT_START_HOUR = 8', 'shifts start at 07:00'),
+    ('shift_models.py', "peep < c['screen_peep_max']", "peep <= c['screen_peep_max']", 'the SBT screen is strict (PEEP < 10)'),
+    ('shift_models.py', "in1 = (ts >= S) & (ts < c1)", "in1 = (ts >= S) & (ts <= c1)", 'chance 1 ends before 13:00'),
+    ('shift_models.py', "d = d[(d['ts'] >= d['intubation_local']) & (d['ts'] < d['hour48'])]", "d = d[(d['ts'] >= d['intubation_local']) & (d['ts'] <= d['hour48'])]", 'a dose at exactly hour 48 is a ding'),
+    ('shift_models.py', "c = c[c['hour48'] <= c['ep1_end_local']]", "c = c[c['hour48'] < c['ep1_end_local']]", 'on IMV at hour 48 is inclusive'),
+    ('prone_day.py', "g['supine'] = (lp == 'not_prone') | stale | (lp.isna() & (first != 'prone'))", "g['supine'] = (lp == 'not_prone') | stale", "no earlier position record means supine"),
+]
+
+def run(tmp, tests):
+    fails = []
+    for t in tests:
+        r = subprocess.run([sys.executable, '-W', 'ignore', os.path.join(tmp, 'tests', t)], capture_output=True, text=True, cwd=tmp)
+        if r.returncode != 0:
+            fails.append(t)
+    return fails
+
+def main():
+    survived = []
+    for mod, old, new, why in MUTATIONS:
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, 'tests'))
+        for m in MODULES:
+            shutil.copy(os.path.join(ROOT, m), os.path.join(tmp, m))
+        for t in PY_TESTS:
+            shutil.copy(os.path.join(ROOT, 'tests', t), os.path.join(tmp, 'tests', t))
+        src = open(os.path.join(tmp, mod)).read()
+        if src.count(old) != 1:
+            print(f'!! cannot apply ({src.count(old)} matches): {mod}: {old[:60]}'); survived.append(why); continue
+        open(os.path.join(tmp, mod), 'w').write(src.replace(old, new))
+        failed = run(tmp, PY_TESTS)
+        print(('killed  ' if failed else 'SURVIVED'), f'{why} -> {failed if failed else "no test failed"}', flush=True)
+        if not failed:
+            survived.append(why)
+        shutil.rmtree(tmp, ignore_errors=True)
+    if survived:
+        sys.exit(f'{len(survived)} mutation(s) survived: {survived}')
+    print(f'all {len(MUTATIONS)} mutations were caught')
+
+if __name__ == '__main__':
+    main()

@@ -31,7 +31,9 @@ STEPS = {
     'wrangler': 'vent_ebp_wrangler.ipynb',
     'regressions': 'vent_ebp_regressions.ipynb',
 }
-UNIT_TESTS = ['tests/test_prone_day.py', 'tests/test_sbt_view.py']
+UNIT_TESTS = ['tests/test_prone_day.py', 'tests/test_prone_phase1.py', 'tests/test_prone_shifts.py', 'tests/test_prone_audit.py', 'tests/test_sbt_shifts.py', 'tests/test_sup_shifts.py',
+              'tests/test_invariants.py', 'tests/test_oracle_shift_rows.py', 'tests/test_oracle_sbt.py', 'tests/test_oracle_time0.py', 'tests/test_oracle_glucose.py', 'tests/test_shift_table.py', 'tests/test_covariates_anchor.py', 'tests/test_glucose_view.py', 'tests/test_waterfall_ffill.py',
+              'tests/test_docs_consistency.py', 'tests/test_nick_outputs.py', 'tests/test_decision_coverage.py']
 REQUIRED_CONFIG_KEYS = [('paths', 'clif'), ('paths', 'raw'), ('paths', 'db'), ('R_timezone',), ('hospital_id_map',), ('parallel',), ('data', 'file')]
 
 
