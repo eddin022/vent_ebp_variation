@@ -77,6 +77,10 @@ if (TRUE) {
   check(m0$ci_upper_only && m0$mor_ci_lower == 1 && m0$mor_ci_upper > 1 && is.finite(m0$mor_ci_upper), "pooled_mor_icc_profile at the boundary: MOR 1.00, finite upper bound, flagged upper-only")
 } else message("note: the SD = 0 simulated fit was not singular for this seed; boundary test skipped")
 
+# the parallel worker must not carry the caller's fits (it once shipped 837 MiB with every task and hit future's 500 MiB limit)
+wk <- make_profile_worker("prov_npi_shifted", 0.95, list())
+check(!("fits" %in% ls(environment(wk))) && length(serialize(wk, NULL)) < 2e5, "the profile worker is small and holds no fits")
+check(near(wk(fits[[1]])$sd, attending_sd(fits[[1]])) && wk(fits[[1]])$ok, "the profile worker returns the same profile as profile_sd_ci")
 # profile cache: reused for the same fits, recomputed when the fits change
 cd <- file.path(tempdir(), "pcache")
 c1 <- profile_pool_fits(fits, tag = "cache", cache_dir = cd); c2 <- profile_pool_fits(fits, tag = "cache", cache_dir = cd)

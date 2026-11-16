@@ -107,6 +107,15 @@ sd_triple_to_mor_icc <- function(p) list(
   mor = sd_to_mor(p$sd), mor_ci_lower = sd_to_mor(p$sd_lower), mor_ci_upper = sd_to_mor(p$sd_upper),
   icc = sd_to_icc(p$sd), icc_ci_lower = sd_to_icc(p$sd_lower), icc_ci_upper = sd_to_icc(p$sd_upper))
 
+# The function handed to a parallel backend. It is built in its own small environment (parent = global) on purpose: an anonymous function written inside
+# profile_pool_fits would carry that call's frame, which holds the whole list of fits, and the backend would ship all of them with every task
+# (837 MiB for the SBT model on the real data, over future's 500 MiB limit). Only re, level and the extra arguments travel with this one.
+make_profile_worker <- function(re, level, extra) {
+  fn <- function(f) do.call(profile_sd_ci, c(list(f, re, level), extra))
+  environment(fn) <- list2env(list(re = re, level = level, extra = extra), parent = globalenv())
+  fn
+}
+
 # ---- profile every fit of a model and pool -------------------------------------------------------------------------------------------------------------------------------
 # lapplyfun: lapply, or function(X, FUN) future.apply::future_lapply(X, FUN, future.seed = TRUE) to profile the m fits in parallel.
 # cache_dir + tag: per-fit profiles are saved as <tag>_profile_<level>.rds and reused when the fits' SDs match (delete the file to force a recompute). The cache holds SDs and bounds only.
@@ -116,7 +125,7 @@ profile_pool_fits <- function(fits, re = "prov_npi_shifted", level = 0.95, scale
   # A cache is reused only when it belongs to these fits (same attending SDs); otherwise it is stale and recomputed.
   if (!is.null(per) && !isTRUE(all.equal(per$sd, vapply(fits, attending_sd, 0, re = re), tolerance = 1e-6))) per <- NULL
   if (is.null(per)) {
-    res <- lapplyfun(fits, function(f) profile_sd_ci(f, re, level, ...))
+    res <- lapplyfun(fits, make_profile_worker(re, level, list(...)))
     per <- data.frame(fit = seq_along(res), sd = vapply(res, `[[`, 0, "sd"), lower = vapply(res, `[[`, 0, "lower"), upper = vapply(res, `[[`, 0, "upper"),
                       ok = vapply(res, `[[`, TRUE, "ok"), secs = vapply(res, `[[`, 0, "secs"), note = vapply(res, `[[`, "", "note"), stringsAsFactors = FALSE)
     if (!is.null(cache_file)) { dir.create(cache_dir, showWarnings = FALSE, recursive = TRUE); saveRDS(per, cache_file) }
