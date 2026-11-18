@@ -19,7 +19,7 @@ YAML = os.path.join(ROOT, 'r_requirements.yaml')
 # every R package the pipeline loads (notebook, sourced .R files, tests, LAPS2 / ARDS scripts); --setup-r checks that each one loads
 R_PACKAGES = ['arm', 'arrow', 'broom', 'broom.mixed', 'collapse', 'data.table', 'DBI', 'dplyr', 'duckdb', 'forcats', 'fst', 'future', 'future.apply',
               'ggplot2', 'gt', 'gtsummary', 'IRkernel', 'jsonlite', 'lme4', 'lubridate', 'mice', 'mitml', 'parallelly', 'patchwork', 'performance',
-              'pscl', 'rlang', 'scales', 'tableone', 'tibble', 'tictoc', 'tidyr', 'tidyverse']
+              'pscl', 'readr', 'rlang', 'rvest', 'scales', 'tableone', 'tibble', 'tictoc', 'tidyr', 'tidyverse']
 
 
 def env_name(cfg=None, yaml_path=YAML):
@@ -152,12 +152,16 @@ def setup(cfg):
         sys.exit(f"the environment '{name}' was built but no Rscript was found in it ({prefix})")
     env = activate(prefix)
     pk = ', '.join(f'"{p}"' for p in R_PACKAGES)
-    check = (f'pk <- c({pk}); miss <- pk[!vapply(pk, requireNamespace, logical(1), quietly = TRUE)]; '
-             'if (length(miss)) stop("not installed in this environment: ", paste(miss, collapse = ", ")); '
+    check = (f'pk <- c({pk}); '
+             'err <- vapply(pk, function(p) tryCatch({ loadNamespace(p); "" }, error = function(e) conditionMessage(e)), character(1)); '
+             'for (p in pk[nzchar(err)]) cat(sprintf("  %s: %s\\n", p, err[[p]])); '
+             'if (any(nzchar(err))) stop("these packages do not load in ", R.home(), ": ", paste(pk[nzchar(err)], collapse = ", ")); '
              'cat(R.version.string, "\\n"); for (p in c("lme4", "mice", "mitml", "IRkernel", "arrow", "duckdb")) cat(sprintf("  %-9s %s\\n", p, packageVersion(p))); '
              'cat("library:", .libPaths(), "\\n")')
     if subprocess.run([rs, '-e', check], env=env).returncode != 0:
-        sys.exit('some R packages do not load: add them to r_requirements.yaml and run --setup-r again')
+        sys.exit('some R packages do not load (R\'s reason for each is printed above). If one is missing, install it into the environment, e.g.\n'
+                 f'  conda install -n {name} -c conda-forge r-fst r-fstcore\n'
+                 'then run --setup-r again (add any new package to r_requirements.yaml too).')
     if subprocess.run([rs, '-e', 'IRkernel::installspec(user = TRUE, name = "ir", displayname = "R")'], env=env).returncode != 0:
         sys.exit('IRkernel::installspec failed: the regression notebook needs the `ir` kernel')
     print(f"R environment ready: {prefix}\n  Rscript {rs}\n  registered as the Jupyter kernel 'ir'", flush=True)
