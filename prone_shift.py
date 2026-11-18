@@ -11,6 +11,10 @@ Two kinds of row, one per credit decision:
           gas meeting the physiology. A prone start while the state is ON is an opportunity AND a credit (to the provider at the start hour); a
           shift without a start is an opportunity (a ding) only with >= 4 h of in-state, supine time. Hours covered by an episode that started in
           an earlier shift are 'inherited': never an opportunity in the primary analysis (sensitivity: >= 4 inherited in-state hours = credited).
+          Sensitivities on the state (Nick 11/13): state_timeout_hours (48) also turns the state OFF when that many hours pass with no gas meeting
+          the physiology (the clock starts at entry and restarts at each such gas, which also turns the state back ON); off_on_low_fio2 also ends
+          it at the first supine hour with FiO2 < 0.6. Both can only turn the state off earlier, so their rows are a subset of the primary's
+          (variant_columns puts them on the primary rows).
 """
 import numpy as np
 import pandas as pd
@@ -130,7 +134,8 @@ def gas_events(gases, entry_dttm):
     return list(zip((g['abg_dttm'][keep].dt.floor('h') + HOUR).tolist(), on[keep].tolist()))
 
 
-def shift_rows(entries, grid, gases, episodes, min_exposure_hours=4, off_on_low_fio2=False, start_hour=None, inherit_min_hours=4):
+def shift_rows(entries, grid, gases, episodes, min_exposure_hours=4, off_on_low_fio2=False, start_hour=None, inherit_min_hours=4,
+               state_timeout_hours=None):
     """Shift-phase rows (see the module docstring).
     entries: HOSP, entry_dttm (state ON from here), time1_start, entry_path, intubation_local (optional).
     grid:    HOSP, hour_ts, provider, fio2_set (+ hospital_id optional): one row per IMV hour of vent episode 1 BEFORE any ECMO / tracheostomy.
@@ -169,10 +174,17 @@ def shift_rows(entries, grid, gases, episodes, min_exposure_hours=4, off_on_low_
         events = gas_events(g_by[hid], en.entry_dttm) if hid in g_by else []
         fio2 = gr['fio2_set'].to_numpy(dtype=float)
         state, k = True, 0
+        timeout = pd.Timedelta(hours=state_timeout_hours) if state_timeout_hours is not None else None
+        last_on = pd.Timestamp(en.entry_dttm)                        # the timeout clock: entry, then each gas meeting the physiology
         in_state = np.zeros(n, dtype=bool)
         for i in range(n):
             while k < len(events) and events[k][0] <= hts[i]:
-                state = events[k][1]; k += 1
+                state = events[k][1]
+                if events[k][1]:
+                    last_on = events[k][0] - HOUR                    # the gas's draw hour (the event takes effect the hour after it)
+                k += 1
+            if timeout is not None and state and hts[i] >= last_on + timeout:
+                state = False
             if off_on_low_fio2 and state and not prone[i] and fio2[i] < 0.6:
                 state = False
             in_state[i] = state
@@ -217,6 +229,28 @@ def shift_rows(entries, grid, gases, episodes, min_exposure_hours=4, off_on_low_
     if not rows:
         return pd.DataFrame(columns=SHIFT_ROW_COLUMNS)
     return pd.DataFrame(rows)[SHIFT_ROW_COLUMNS]
+
+
+def variant_columns(primary, variant, suffix):
+    """Put a state variant's opportunity / credit on the PRIMARY shift rows (key HOSP + shift_start): prone_opportunity_<suffix>,
+    prone_credit_<suffix> (False where the variant has no row). Returns (primary with the two columns, counts). The variant can only turn the
+    state off earlier, so a variant row without a primary row is a bug (asserted). counts: variant rows, rows whose provider differs from the
+    primary row's (the variant would attribute the row to someone else; expected near 0) and rows whose first in-state hour differs."""
+    key = [HOSP, 'shift_start']
+    v = variant[key + ['prone_opportunity', 'prone_credit', 'provider', 'first_gas_dttm']].rename(columns={
+        'prone_opportunity': f'prone_opportunity_{suffix}', 'prone_credit': f'prone_credit_{suffix}', 'provider': '_v_provider', 'first_gas_dttm': '_v_first'})
+    extra = v.merge(primary[key], on=key, how='left', indicator=True)
+    assert (extra['_merge'] == 'both').all(), f'{int((extra["_merge"] != "both").sum())} {suffix} rows have no primary row'
+    out = primary.merge(v, on=key, how='left')
+    for c in (f'prone_opportunity_{suffix}', f'prone_credit_{suffix}'):
+        out[c] = out[c].fillna(False).astype(bool)
+    has_v = out['_v_provider'].notna() | out['_v_first'].notna()
+    vopp = out[f'prone_opportunity_{suffix}']
+    counts = {f'{suffix}_opportunity_rows': int(vopp.sum()), f'{suffix}_credited_rows': int(out[f'prone_credit_{suffix}'].sum()),
+              f'{suffix}_rows_provider_differs': int((has_v & vopp & (out['_v_provider'] != out['provider'])).sum()),
+              f'{suffix}_rows_first_in_state_hour_differs': int((has_v & vopp & (out['_v_first'] != out['first_gas_dttm'])).sum())}
+    assert not (out[f'prone_credit_{suffix}'] & ~out['prone_credit']).any(), f'{suffix}: a variant credit without a primary credit'
+    return out.drop(columns=['_v_provider', '_v_first']), counts
 
 
 # ----------------------------------------------------------------------------------------------------------------

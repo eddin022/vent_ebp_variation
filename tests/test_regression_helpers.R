@@ -18,12 +18,13 @@ n_pass <- 0
 check <- function(cond, msg) { if (!isTRUE(cond)) stop("FAILED: ", msg, call. = FALSE); n_pass <<- n_pass + 1; invisible(TRUE) }
 quiet <- function(expr) invisible(capture.output(suppressMessages(suppressWarnings(force(expr)))))
 env <- new.env()
-quiet(eval(parse(text = cell_with("MIN_PROVIDER_OPPORTUNITY_DAYS <- 10")), envir = env))     # the variable lists and constants
+quiet(eval(parse(text = cell_with("MIN_PROVIDER_OPPORTUNITY_DAYS <- 1")), envir = env))     # the variable lists and constants
 
 # ---- variable lists (M2, Q19) ------------------------------------------------------------------------------------------------------------------------------------------------
 check("sf_ratio" %in% env$vars_for_impute, "sf_ratio is imputed in the shared imputation (Casey 11/11)")
 check(all(c("prone_phase", "sup_daily", "sup", "prone_credit", "sbt_performed") %in% env$factor_vars), "the outcome / phase columns are factors")
-check(env$MIN_PROVIDER_OPPORTUNITY_DAYS == 10, "attending minimum is 10 opportunity rows")
+check(env$MIN_PROVIDER_OPPORTUNITY_DAYS == 1, "the per-model attending minimum is dropped (Nick 11/13): 1 row of the model's own opportunity")
+check("covid" %in% env$factor_vars, "covid is a factor (term covidTRUE)")
 check(env$PRONE_PRIMARY_SAMPLE == "pooled", "the primary prone sample is the pooled Time 0 + shift sample")
 
 # ---- model formulas: row type only in the primary prone model (Q19) ---------------------------------------------------------------------------------------------------------
@@ -50,8 +51,15 @@ toy <- bind_rows(mk("A", "time0", 6), mk("A", "shift", 4),            # A: 10 ro
                  mk("A", "time0", 3, year = 2013),                    # before the 2014 year floor
                  mutate(mk("D", "time0", 12), prone_opportunity = FALSE))   # not an opportunity
 toy$prone_credit <- factor(toy$prone_credit, levels = c(FALSE, TRUE)); toy$prone_phase <- factor(toy$prone_phase); toy$admit_year <- factor(toy$admit_year)
+check(env$prone_filter$min_provider_days == 1, "the prone filter reads the minimum of 1")
+p1 <- env$build_prone_dataset(toy, "pooled")
+check(setequal(unique(as.character(p1$prov_npi_shifted)), c("A", "B", "C")) && nrow(p1) == 30, "minimum 1: every attending stays (B with 9 rows too); year floor and opportunities still apply")
+e1 <- mk("E", "shift", 1); e1$prone_credit <- factor(e1$prone_credit, levels = c(FALSE, TRUE)); e1$prone_phase <- factor(e1$prone_phase, levels = levels(toy$prone_phase)); e1$admit_year <- factor(e1$admit_year, levels = levels(toy$admit_year))
+one <- bind_rows(toy, e1)
+check("E" %in% as.character(env$build_prone_dataset(one, "pooled")$prov_npi_shifted), "an attending with a single opportunity row stays")
+env$prone_filter$min_provider_days <- 10   # the 11/12 rule: the code path is kept
 pooled <- env$build_prone_dataset(toy, "pooled")
-check(setequal(unique(as.character(pooled$prov_npi_shifted)), c("A", "C")) && nrow(pooled) == 21, "primary: attendings with >= 10 rows (Time 0 and shift rows each count), year floor, opportunities only")
+check(setequal(unique(as.character(pooled$prov_npi_shifted)), c("A", "C")) && nrow(pooled) == 21, "minimum 10 (the kept code path): attendings with >= 10 rows (Time 0 and shift rows each count), year floor, opportunities only")
 check(levels(pooled$prone_phase)[1] == "time0", "Time 0 is the reference level of the row type")
 t0 <- env$build_prone_dataset(toy, "time0")
 check(setequal(unique(as.character(t0$prov_npi_shifted)), c("A", "C")) && nrow(t0) == 8 && all(t0$prone_phase == "time0"), "secondary: Time 0 rows only, the SAME attendings as the primary (C has only 2 Time 0 rows)")
@@ -65,7 +73,7 @@ inh <- env$build_prone_dataset(toy, "pooled", opportunity_col = "prone_opportuni
 check(is.factor(inh$prone_credit), "the inherited-credit sensitivity swaps the credit column")
 
 # ---- SUP sample (Q11): one row per hospitalization, attending = sup_provider ------------------------------------------------------------------------------------------------
-sup_env <- new.env(); sup_env$MIN_PROVIDER_OPPORTUNITY_DAYS <- 10
+sup_env <- new.env(); sup_env$MIN_PROVIDER_OPPORTUNITY_DAYS <- 10   # the kept code path; the notebook uses 1
 mks <- function(prov, n, row = TRUE) data.frame(hospitalizations_joined_id = paste0(prov, row, seq_len(n)), mdm_link_id = paste0("p", prov, row, seq_len(n)), sup_row = row, sup_provider = prov,
                                                 prov_npi_shifted = "SHIFT_PROVIDER", sup = TRUE, admit_year = factor(2015), stringsAsFactors = FALSE)
 sup_env$completed_sup_list <- list(bind_rows(mks("A", 10), mks("B", 9), mks("A", 5, row = FALSE)))
@@ -76,7 +84,7 @@ check(setequal(as.character(unique(sd1$prov_npi_shifted)), "A") && nrow(sd1) == 
 # ---- glucose samples (Q28) --------------------------------------------------------------------------------------------------------------------------------------------------
 for (mk_name in c("hypo", "hyper")) {
   ge <- new.env(); ge$MIN_PROVIDER_OPPORTUNITY_DAYS <- 1
-  ge$completed_data_list <- list(data.frame(hospitalizations_joined_id = "h", mdm_link_id = "p", prov_npi_shifted = "A", glucose_n_readings = c(1, 1, 0, 3), glucose_shift_eligible = c(TRUE, FALSE, TRUE, TRUE),
+  ge[[paste0("completed_", mk_name, "_list")]] <- list(data.frame(hospitalizations_joined_id = "h", mdm_link_id = "p", prov_npi_shifted = "A", glucose_n_readings = c(1, 1, 0, 3), glucose_shift_eligible = c(TRUE, FALSE, TRUE, TRUE),
                                             admit_year = factor(2015), stringsAsFactors = FALSE))
   marker <- if (mk_name == "hypo") "hypo_filter <- list(" else "hyper_filter <- list("
   quiet(eval(parse(text = cell_with(marker)), envir = ge))
@@ -103,9 +111,96 @@ dd2 <- dd; dd2$x[5] <- NA
 msg <- tryCatch({ quiet(env$fit_glmer_model(list(dd2), "x", "y", "prov_npi_shifted")); "no error" }, error = function(e) conditionMessage(e))
 check(grepl("dropped silently", msg), "a row dropped for a missing covariate stops the run instead of passing silently")
 
+# ---- every model sample is imputed with its own outcome, never with the attending (Nick 11/13) -------------------------------------------------------------------------------
+suppressPackageStartupMessages(library(mice))
+ie <- new.env()
+quiet(eval(parse(text = cell_with("MIN_PROVIDER_OPPORTUNITY_DAYS <- 1")), envir = ie))
+quiet(eval(parse(text = cell_with("prepare_data <- function(df, scale_vars")), envir = ie))
+src40 <- cell_with("impute_sample <- function(")
+quiet(eval(parse(text = sub("# SBT sample: shifts with an SBT row.*$", "", src40)), envir = ie))     # the helper and m / mice_seed, not the real runs
+set.seed(5); n <- 300
+toyi <- data.frame(age = rnorm(n, 6, 1), sex_category = sample(c("Female", "Male"), n, TRUE), bmi = rnorm(n, 5, 1), elix_vw = rnorm(n), pco2 = rnorm(n, 40, 5),
+                   hospital_id = sample(c("Hospital Ref", "H2"), n, TRUE), icu_type = sample(c("medical_icu", "surgical_icu"), n, TRUE), ph = rnorm(n, 7.35, 0.05),
+                   laps2 = rnorm(n), sf_ratio = rnorm(n, 25, 4), race_category = "White", admit_year = sample(c(2011, 2015), n, TRUE), prov_npi_shifted = sample(letters[1:6], n, TRUE),
+                   mdm_link_id = paste0("p", seq_len(n)), sbt_performed = rbinom(n, 1, 0.5) == 1, prone_credit = FALSE, sup = FALSE, sup_daily = FALSE, prone_phase = "time0",
+                   hypoglycemia_avoided = TRUE, hyperglycemia_avoided = TRUE, covid = FALSE, stringsAsFactors = FALSE)
+toyi$ph[sample(n, 40)] <- NA; toyi$sf_ratio[sample(n, 30)] <- NA
+ie$original_means <- sapply(toyi[ie$scale_vars], mean, na.rm = TRUE); ie$original_sds <- sapply(toyi[ie$scale_vars], sd, na.rm = TRUE)
+ie$m <- 2
+out <- NULL; quiet(out <- ie$impute_sample(toyi, ie$vars_for_impute, "sbt_performed", "toy"))
+check(length(out) == 2 && all(vapply(out, nrow, 0) == n) && !anyNA(out[[1]]$ph) && !anyNA(out[[1]]$sf_ratio), "impute_sample: m completed datasets, every row kept, the covariates complete")
+check(identical(as.character(out[[1]]$prov_npi_shifted), toyi$prov_npi_shifted) && is.factor(out[[1]]$sbt_performed), "the attending passes through untouched; the outcome is a factor")
+check(isTRUE(all.equal(as.logical(as.character(out[[2]]$sbt_performed)), toyi$sbt_performed)), "the outcome itself is not changed by the imputation")
+bad <- toyi; bad$sbt_performed[1] <- NA
+check(inherits(tryCatch(quiet(ie$impute_sample(bad, ie$vars_for_impute, "sbt_performed", "toy")), error = function(e) e), "error"), "a missing outcome stops the imputation")
+check(inherits(tryCatch(ie$impute_sample(toyi, c(ie$vars_for_impute, "prov_npi_shifted"), "sbt_performed", "toy"), error = function(e) e), "error"), "the attending can never be an imputation variable")
+# the outcome is a predictor in the imputation model: with an outcome that determines ph, the imputed ph follows it
+toyo <- toyi; toyo$sbt_performed <- toyo$ph > 7.35; toyo$sbt_performed[is.na(toyo$ph)] <- c(TRUE, FALSE)[(seq_len(sum(is.na(toyo$ph))) %% 2) + 1]
+quiet(o2 <- ie$impute_sample(toyo, ie$vars_for_impute, "sbt_performed", "toy"))
+miss <- is.na(toyo$ph); ph_imp <- o2[[1]]$ph[miss] * ie$original_sds[["ph"]] + ie$original_means[["ph"]]
+check(mean(ph_imp[toyo$sbt_performed[miss]]) > mean(ph_imp[!toyo$sbt_performed[miss]]), "the outcome informs the imputed covariate (it is in the imputation model)")
+src_all <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
+check(!grepl("completed_data_list", src_all, fixed = TRUE), "the shared imputation is gone from the notebook")
+for (smp in c("completed_sbt_list <- impute_sample(sbt_pre, vars_for_impute, \"sbt_performed\"", "impute_sample(glucose_pre, vars_for_impute, \"hypoglycemia_avoided\"",
+              "impute_sample(glucose_pre, vars_for_impute, \"hyperglycemia_avoided\"", "impute_sample(prone_pre, prone_vars_for_impute, \"prone_credit\"",
+              "impute_sample(sup_pre, sup_vars_for_impute, \"sup\"", "\"sup_daily\", \"SUP daily sample\""))
+  check(grepl(smp, src_all, fixed = TRUE), paste("each sample is imputed with its own outcome:", smp))
+
+# ---- summarize_model: pooled-SD point, profile interval, NNT as computed (plans/261116.md Phase 3) --------------------------------------------------------------------------------
+old_wd <- setwd(root)
+se5 <- new.env(); suppressPackageStartupMessages(eval(parse(text = "library(dplyr)"), envir = se5))
+quiet(eval(parse(text = cell_with("summarize_model <- function(model_list, data, outcome, model_name")), envir = se5))
+setwd(old_wd)
+sd_of <- function(f) attending_sd(f)
+fits3 <- lapply(1:3, function(i) { d <- sim_attending_data(k = 50, n_per = 30, sd = 0.5, seed = 30 + i); fit_sim(d) })
+dd <- sim_attending_data(k = 50, n_per = 30, sd = 0.5, seed = 31); dd$y_out <- dd$y
+r <- NULL; quiet(r <- se5$summarize_model(fits3, dd, "y_out", "toy"))
+sds <- vapply(fits3, sd_of, 0)
+old_mor <- exp(mean(log(exp(sqrt(2 * sds^2) * 0.6745))))
+old_icc <- plogis(mean(qlogis(sds^2 / (sds^2 + pi^2 / 3))))
+check(abs(r$mor - old_mor) < 1e-12, "the MOR point is unchanged against the 11/12 formula (exp of the mean log MOR)")
+check(abs(r$icc - sd_to_icc(mean(sds))) < 1e-12 && abs(r$icc_logit_pooled - old_icc) < 1e-12, "ICC point from the pooled SD; the 11/12 logit-pooled ICC reported next to it")
+check(r$mor_ci_lower < r$mor && r$mor < r$mor_ci_upper && r$icc_ci_lower < r$icc && r$icc < r$icc_ci_upper && r$ci_n_failed == 0, "profile interval brackets the points")
+check(grepl("profile likelihood", r$interval_method) && is.finite(r$ci_between_share) && "toy" %in% names(se5$interval_tables), "interval method recorded; the per-fit table kept for the diagnostics file")
+f0 <- fit_sim(sim_attending_data(k = 40, n_per = 8, sd = 0, seed = 2))                 # singular (SD exactly 0)
+quiet(r0 <- se5$summarize_model(list(f0, f0, f0), dd, "y_out", "toy0"))
+check(r0$mor == 1 && r0$icc == 0 && r0$mor_ci_lower == 1 && is.finite(r0$mor_ci_upper) && r0$mor_ci_upper > 1 && isTRUE(r0$ci_upper_only), "all fits singular: MOR 1 with a finite profile upper bound")
+check(is.infinite(r0$nnt), "all fits singular: NNT is 1 / 0 = infinite (no override)")
+quiet(rm <- se5$summarize_model(list(f0, fits3[[1]], fits3[[2]]), dd, "y_out", "toymix"))
+check(rm$icc > 0 && rm$icc_logit_pooled == 0 && rm$icc_n_singular_fits == 1, "one singular fit of three: the pooled-SD ICC is above 0, the 11/12 logit pooling gives 0")
+check(is.finite(rm$nnt) && rm$nnt > 0, "NNT printed as computed when the pooled SD is above 0")
+check(!grepl("var_log_mor", cell_with("summarize_model <- function(model_list, data, outcome, model_name"), fixed = TRUE), "the Wald code is gone from summarize_model")
+
+# ---- the HTML summary prints the pooled point with the profile interval, a failed interval says so, NNT with separators ------------------------------------------------------------
+he <- new.env(); quiet(eval(parse(text = cell_with("create_model_summary_html <- function(")), envir = he))
+tmp <- tempfile(fileext = ".html")
+rf <- r; rf$mor_ci_lower <- NA_real_; rf$model_name <- "failed"
+rb <- r; rb$nnt <- 2336887039.2; rb$model_name <- "big"
+quiet(he$create_model_summary_html(list(r, r0, rf, rb), tmp))
+h <- paste(readLines(tmp), collapse = "\n")
+check(grepl(sprintf("%.3f (%.3f - %.3f)", r0$mor, r0$mor_ci_lower, r0$mor_ci_upper), h, fixed = TRUE), "a singular model prints 1.000 (1.000 - upper)")
+check(grepl("interval failed", h, fixed = TRUE) && grepl("2,336,887,039.2", h, fixed = TRUE) && grepl("&infin;", h, fixed = TRUE), "failed interval, big NNT with separators, infinite NNT")
+check(grepl("profile-likelihood", h, fixed = TRUE) && !grepl("Wald", h, fixed = TRUE), "the footnote names the profile method; no Wald")
+
+# ---- sensitivity switches (Nick 11/13 named ON; everything else OFF, Casey 11/17) ------------------------------------------------------------------------------------------------
+sw <- new.env(); quiet(eval(parse(text = cell_with("run_sensitivity_analyses <- FALSE")), envir = sw))
+on <- names(sw$SENS)[sw$SENS]
+check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_from_2022", "sup_by_hospital", "sup_daily")), paste("switches ON:", paste(on, collapse = ", ")))
+check(!sw$sens_on("prone_t48"), "with the gate off nothing runs (Stage A)")
+sw$run_sensitivity_analyses <- TRUE
+check(sw$sens_on("prone_t48") && !sw$sens_on("prone_ards") && inherits(tryCatch(sw$sens_on("nope"), error = function(e) e), "error"), "gate on: only the switched-on ones run; an unknown name stops")
+for (k in names(sw$SENS)) check(grepl(sprintf('sens_on("%s")', k), src_all, fixed = TRUE), paste("switch", k, "guards its sensitivity block"))
+check(!grepl("if (run_sensitivity_analyses)", src_all, fixed = TRUE), "no block bypasses its switch")
+
+# ---- covid is in every model's adjustment set ---------------------------------------------------------------------------------------------------------------------------------
+for (mn in c("Prone Model", "Prone Model (Time 0 only, Barker replication)", "SBT Model", "SUP Model", "Hypoglycemia Avoidance Model", "Hyperglycemia Avoidance Model")) {
+  ce <- new.env(); ce$output_box_path <- "out"; quiet(eval(parse(text = cell_with(sprintf('model_name                <- "%s"', mn))), envir = ce))
+  check("covid" %in% ce$explanatory_vars, paste("covid is a covariate in", mn))
+}
+
 # ---- MOR and ICC formulas (hand values) ----------------------------------------------------------------------------------------------------------------------------------------
 src <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
-check(grepl("exp(sqrt(2 * ", src, fixed = TRUE) && grepl("0.6745", src, fixed = TRUE), "MOR = exp(sqrt(2 * variance) * 0.6745) is what the notebook computes")
+check(grepl("sd_to_mor(sd_pooled)", src, fixed = TRUE) && grepl("0.6745 * sqrt(2)", paste(readLines(file.path(root, "pool_variance_ci.R")), collapse = "\n"), fixed = TRUE), "MOR = exp(0.6745 * sqrt(2) * SD) is what the notebook computes (from the pooled SD)")
 mor <- function(v) exp(sqrt(2 * v) * 0.6745); icc <- function(v) v / (v + pi^2 / 3)
 check(mor(0) == 1 && abs(mor(1) - 2.5957) < 1e-3 && icc(0) == 0 && abs(icc(1) - 0.2330) < 1e-3, "hand values: MOR(0) = 1, MOR(1) = 2.5957, ICC(1) = 0.2330")
 
@@ -119,5 +214,27 @@ if (file.exists(pq) && requireNamespace("arrow", quietly = TRUE)) {
   check(length(missing) == 0, paste("required_cols missing from the parquet:", paste(missing, collapse = ", ")))
   check(!any(c("prone_cohort_entry", "prone_day_one", "prone_day_complete", "sup72_eligible") %in% names(have)), "retired columns are gone from the parquet")
 } else cat("(parquet contract skipped: run tests/e2e/run_wrangler_dry_run.py first)\n")
+
+# ---- sensitivities never skip quietly (Casey 11/17) ------------------------------------------------------------------------------------------------------------------------
+rs <- new.env()
+quiet(eval(parse(text = cell_with("run_sensitivities <- function(")), envir = rs))
+rs$model_summaries <- list()
+rs$fit_glmer_model <- function(data_list, vars, outcome, re, seed) { rs$last_vars <- vars; if (isTRUE(rs$fail)) stop("boom"); "fit" }
+rs$summarize_model <- function(fit, data, outcome, label) list(model_name = label)
+mkd <- function(h = c("H1", "H2")) { set.seed(3); d <- data.frame(y = factor(rbinom(60, 1, .5) == 1), age = rnorm(60), hospital_id = factor(sample(h, 60, TRUE)),
+                                                         prov_npi_shifted = factor(rep(letters[1:6], 10)), hospitalizations_joined_id = paste0("h", 1:60)); as.mitml.list(list(d, d)) }
+err_of <- function(expr) tryCatch({ quiet(expr); "no error" }, error = function(e) conditionMessage(e))
+check(grepl("fewer than 2 attendings", err_of(rs$run_sensitivities(list(list(label = "empty", data = as.mitml.list(list(mkd()[[1]][0, ])), re = "prov_npi_shifted")), c("age"), "y"))),
+      "an empty sensitivity sample stops")
+check(grepl("single level", err_of(rs$run_sensitivities(list(list(label = "one hosp", data = mkd("H1"), re = "prov_npi_shifted")), c("age", "hospital_id"), "y"))),
+      "a covariate left with one level stops unless the def allows dropping it")
+rs$fail <- TRUE
+check(grepl("boom", err_of(rs$run_sensitivities(list(list(label = "fails", data = mkd(), re = "prov_npi_shifted")), c("age", "hospital_id"), "y"))), "a failed sensitivity fit stops the notebook")
+rs$fail <- FALSE
+quiet(rs$run_sensitivities(list(list(label = "SUP sensitivity: hospital H1 only", data = mkd("H1"), re = "prov_npi_shifted", drop_single_level = TRUE)), c("age", "hospital_id"), "y"))
+check(identical(rs$last_vars, "age") && grepl("not adjusted for: hospital_id", rs$model_summaries[[1]]$model_name), "drop_single_level: hospital_id dropped and named in the label")
+check(grepl("drop_single_level = TRUE", cell_with("SUP_HOSPITAL_MIN_ATTENDINGS <- 20"), fixed = TRUE), "the per-hospital SUP fits are the defs that may drop a one-level covariate")
+src_all2 <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
+check(!grepl("row skipped", src_all2, fixed = TRUE) && !grepl("FAILED, skipped", src_all2, fixed = TRUE), "no skip-and-continue paths left in the regression notebook")
 
 cat(sprintf("%d R checks passed\n", n_pass))

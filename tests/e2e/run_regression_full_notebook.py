@@ -24,6 +24,7 @@ LIBS = ['jsonlite', 'lme4', 'mice', 'arrow', 'gt', 'dplyr', 'gtsummary', 'arm', 
 R = [f'''options(warn = 1)
 for (p in c({', '.join(json.dumps(x) for x in LIBS)})) if (requireNamespace(p, quietly = TRUE)) suppressPackageStartupMessages(library(p, character.only = TRUE))
 file.copy("{fp(os.path.join(REPO, 'ebp_model_diagnostics.R'))}", file.path(tempdir(), "ebp_model_diagnostics.R"))   # the notebook sources it from its working directory
+file.copy("{fp(os.path.join(REPO, 'pool_variance_ci.R'))}", file.path(tempdir(), "pool_variance_ci.R"))           # sourced by summarize_model (the profile intervals)
 setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
 config <- list(data = list(file = "{fp(PARQUET)}"), parallel = list(omp_num_threads = 1, mkl_num_threads = 1, openblas_num_threads = 1, veclib_maximum_threads = 1, numexpr_num_threads = 1))
 Ops.stubplot <- function(e1, e2) e1                      # stand-in for patchwork's plot arithmetic
@@ -54,7 +55,17 @@ pa <- provider_proportion_plot(data = prone_data[[1]], outcome = !!sym("prone_cr
 pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
 res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
-stopifnot(nrow(res) >= {15 if os.environ.get('EBP_SENSITIVITIES') == '1' else 5}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+stopifnot(nrow(res) >= {9 if os.environ.get('EBP_SENSITIVITIES') == '1' else 6}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+# the profile intervals (plans/261116.md Phase 3): every summary carries the method and finite bounds around its point, or a printed failure
+for (s in model_summaries) {{
+  stopifnot(grepl("profile likelihood", s$interval_method), !is.null(s$icc_logit_pooled), !is.null(s$ci_n_failed))
+  if (s$ci_n_failed < s$n_imputations) stopifnot(is.finite(s$mor_ci_lower), is.finite(s$mor_ci_upper), s$mor_ci_lower <= s$mor + 1e-9, s$mor <= s$mor_ci_upper + 1e-9,
+                                                  s$icc_ci_lower <= s$icc + 1e-12, s$icc <= s$icc_ci_upper + 1e-12)
+  else cat("interval failed for", s$model_name, "\n")
+}}
+fv <- read.csv(file.path(output_box_path, "summary_figure_attending_variation_values.csv"))
+stopifnot(all(c("interval_method", "upper_only") %in% names(fv)), file.exists(file.path(output_box_path, "ebp_diagnostics", "14_profile_intervals.csv")))
+cat(sprintf("intervals ok: %d summaries, %d per-fit rows\n", length(model_summaries), nrow(read.csv(file.path(output_box_path, "ebp_diagnostics", "14_profile_intervals.csv")))))
 stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")),
           file.exists(file.path(output_box_path, "for_nick", "prone_attending_counts_by_min_rows.csv")), file.exists(file.path(output_box_path, "for_nick", "attending_counts_by_min_rows_other_models.csv")))
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)

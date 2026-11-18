@@ -9,8 +9,11 @@ SBT (Nick, 11/09 and 11/10): one row per (hospitalization, shift D) with S = the
   screen 2  any IMV record in [S, S+6h) that passes the same screen (own PEEP/FiO2, latest pH/SpO2 with the 6 h staleness rule, >= 24 h since
             intubation, no paralytic running at that record).
   row exists = (E1 and T1) or S2;  sbt_performed = T1 or T2.  A criteria lapse (E1 true, no trial, S2 false) is not a ding: no row.
+  non-PS rule (Nick 11/13, scope Casey 11/17): the screen window [S-6h, S) must hold at least screen_min_non_ps_hours (1) of IMV time in a mode
+            that is not pressure support / CPAP (held coverage, same cap as screen 1; a T-piece record counts as non-PS). Otherwise the WHOLE shift
+            has no SBT row, whatever screen 2 finds. 0 turns the rule off (the 11/12 behavior).
   Comfort care / death within 12 h of extubation: the shift that holds the extubation is removed (no credit, no ding).
-SUP (Nick, 11/09 and 11/10): one row per hospitalization still on IMV at hour 48. A GIVEN dose after intubation and before hour 48 credits the
+SUP (Nick, 11/09 and 11/10): one row per hospitalization still on IMV at hour 48. A GIVEN dose (dose > 0, Nick 11/13) after intubation and before hour 48 credits the
   provider at the dose hour; no such dose dings the provider at hour 48. A daily model for shifts after hour 48 is a sensitivity.
 """
 import re
@@ -23,7 +26,7 @@ HOUR = pd.Timedelta(hours=1)
 
 SBT_DEFAULTS = dict(gap_cap_hours=4, min_hours_since_intubation=24, screen_peep_max=10, screen_fio2_max=0.5, screen_ph_min=7.2, screen_spo2_min=88,
                     screen_lookback_hours=6, ps_threshold=8, peep_threshold=8, paralytic_lookback_hours=2, paralytic_gap_hours=4,
-                    screen_window_hours=6, chance_hours=6, apply_limits=False)
+                    screen_window_hours=6, chance_hours=6, apply_limits=False, screen_min_non_ps_hours=1)
 
 _TPIECE = re.compile(r't[- ]?piece')
 
@@ -80,8 +83,13 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
                  death within 12 h of extubation).
     Returns HOSP, date, sbt_eligible, met_time, sbt_e1, sbt_s2, sbt_t1_with_limits, sbt_t1_without_limits, sbt_t2_with_limits, sbt_t2_without_limits,
     sbt_extubated, sbt_trial_without_limits (a charted trial, extubation not counted), sbt_performed_with_limits, sbt_performed_without_limits, sbt_performed,
-    sbt_ps_at_screen."""
+    sbt_ps_at_screen.
+    The non-PS rule's removals are counted in out.attrs['non_ps_rule'] (aggregate): shifts removed, of them credited under the old rule, and
+    whether their window was fully charted (PS/CPAP throughout, or under the minimum of non-PS time) or partly uncharted (gaps beyond the hold cap)."""
     c = {**SBT_DEFAULTS, **overrides}
+    non_ps_min = np.timedelta64(int(round(c['screen_min_non_ps_hours'] * 3600)), 's')
+    removed = dict(shifts_removed=0, removed_credited_under_old_rule=0, removed_with_extubation_in_chances=0, removed_window_fully_charted=0,
+                   removed_window_partly_uncharted=0)
     cap = np.timedelta64(int(c['gap_cap_hours'] * 3600), 's')
     para = paralytic_runs(paralytic, c['paralytic_gap_hours'])
     para_by = {k: (v['start'].to_numpy('datetime64[ns]'), v['end'].to_numpy('datetime64[ns]')) for k, v in para.groupby(HOSP)}
@@ -137,7 +145,9 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
             if e_np is not None and e_excl and S <= e_np < S + np.timedelta64(24 * 3600, 's'):
                 continue                                                                      # the shift that holds the extubation (S .. S+24h)
             # ---- screen 1
-            cov = np.maximum(np.timedelta64(0, 's'), np.minimum(end, S) - np.maximum(ts, w0)).sum() if n else np.timedelta64(0, 's')
+            held = np.maximum(np.timedelta64(0, 's'), np.minimum(end, S) - np.maximum(ts, w0)) if n else np.array([], dtype='timedelta64[ns]')
+            cov = held.sum() if n else np.timedelta64(0, 's')
+            cov_non_ps = held[~is_ps | is_t].sum() if n else np.timedelta64(0, 's')  # IMV time in the window on a mode that is not PS/CPAP (a T-piece counts as non-PS)
             on_at_S = bool((((ts <= S) & (S < end)) | (ts == S)).any())
             j = int(np.searchsorted(ts, S, side='right')) - 1
             e1 = False
@@ -164,6 +174,15 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
             row, performed = sbt_row_logic(e1, s2, t1p, t2p)
             if not row:
                 continue
+            if non_ps_min > np.timedelta64(0, 's') and cov_non_ps < non_ps_min:
+                removed['shifts_removed'] += 1                                    # the whole shift is out (Casey 11/17), screen 2 cannot bring it back
+                removed['removed_credited_under_old_rule'] += int(performed)
+                removed['removed_with_extubation_in_chances'] += int(bool(ex1 or ex2))   # weaned on PS overnight, extubated in the morning: removed too
+                if cov >= (S - w0):
+                    removed['removed_window_fully_charted'] += 1
+                else:
+                    removed['removed_window_partly_uncharted'] += 1
+                continue
             # a patient resting on pressure support: the latest IMV record at or before the screen is already PS/CPAP
             ps_at_screen = bool(j >= 0 and is_ps[j])
             rows.append(dict(hospitalizations_joined_id=hid, date=pd.Timestamp(d), sbt_eligible=True, met_time=pd.Timestamp(S),
@@ -173,7 +192,9 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
                              sbt_performed=performed, sbt_ps_at_screen=ps_at_screen))
     cols = [HOSP, 'date', 'sbt_eligible', 'met_time', 'sbt_e1', 'sbt_s2', 'sbt_t1_with_limits', 'sbt_t1_without_limits', 'sbt_t2_with_limits',
             'sbt_t2_without_limits', 'sbt_extubated', 'sbt_trial_without_limits', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sbt_performed', 'sbt_ps_at_screen']
-    return pd.DataFrame(rows, columns=cols)
+    out = pd.DataFrame(rows, columns=cols)
+    out.attrs['non_ps_rule'] = removed
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -187,13 +208,14 @@ def _prov_lookup(provider_by_hour):
     return provider_by_hour.drop_duplicates([HOSP, 'hour_ts'], keep='last').set_index([HOSP, 'hour_ts'])['provider']
 
 
-def given_doses(doses, not_given_actions=('not_given', 'held', 'missed', 'refused', 'cancelled', 'canceled', 'hold', 'stopped')):
-    """Keep GIVEN doses only: mar_action_category not in the not-given list (case-insensitive; NaN counts as given) and dose > 0 (NaN dose counts
-    as given, a dose of 0 does not). doses: HOSP, ts, mar_action_category, dose (+ any other columns)."""
+def given_doses(doses, not_given_actions=('not_given', 'held', 'missed', 'refused', 'cancelled', 'canceled', 'hold', 'stopped'), require_dose=True):
+    """Keep GIVEN doses only: mar_action_category not in the not-given list (case-insensitive; NaN counts as given) and a dose must be present:
+    dose > 0 (Nick 11/13: "a dose has to be there"; a missing or zero dose does not count). require_dose=False restores the 11/12 rule, where a
+    missing dose counted as given (kept only to count how many rows the rule changes). doses: HOSP, ts, mar_action_category, dose (+ any other columns)."""
     a = doses['mar_action_category'].fillna('').astype(str).str.lower()
     ok = ~a.isin([x.lower() for x in not_given_actions])
-    d = doses['dose']
-    ok &= d.isna() | (d > 0)
+    d = pd.to_numeric(doses['dose'], errors='coerce')
+    ok &= (d > 0) if require_dose else (d.isna() | (d > 0))
     return doses[ok]
 
 
@@ -233,3 +255,19 @@ def sup_daily_after_48(shifts, cohort, doses, runway_hours=48, start_hour=None):
     hit = m[(m['ts'] >= m['shift_start']) & (m['ts'] < m['shift_start'] + pd.Timedelta(hours=24))]['index'].unique()
     s['sup_daily'] = s.index.isin(hit)
     return s.drop(columns='intubation_local').reset_index(drop=True)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Transfers admitted already ventilated (Nick 11/13, N15; definition Casey 11/17)
+# ----------------------------------------------------------------------------------------------------------------
+def transfer_flag(adm, transfer_types=('osh', 'facility'), within_hours=2):
+    """One row per hospitalization: arrived_ventilated_transfer = admission_type_category (case-insensitive) is a transfer type AND the first
+    IMV record is at most `within_hours` after the admission time. A first IMV record charted BEFORE the admission time (negative hours, e.g. in
+    the ED) also counts. A hospitalization with no IMV record or no admission time is not flagged.
+    adm: HOSP, admission_type_category, hours_admit_to_first_imv. Returns HOSP, admission_type_category, hours_admit_to_first_imv,
+    arrived_ventilated_transfer."""
+    out = adm[[HOSP, 'admission_type_category', 'hours_admit_to_first_imv']].copy()
+    t = out['admission_type_category'].fillna('').astype(str).str.strip().str.lower()
+    h = pd.to_numeric(out['hours_admit_to_first_imv'], errors='coerce')
+    out['arrived_ventilated_transfer'] = (t.isin([x.lower() for x in transfer_types]) & (h <= within_hours)).astype(bool)
+    return out

@@ -31,9 +31,7 @@ STEPS = {
     'wrangler': 'vent_ebp_wrangler.ipynb',
     'regressions': 'vent_ebp_regressions.ipynb',
 }
-UNIT_TESTS = ['tests/test_prone_day.py', 'tests/test_prone_phase1.py', 'tests/test_prone_shifts.py', 'tests/test_prone_audit.py', 'tests/test_sbt_shifts.py', 'tests/test_sup_shifts.py',
-              'tests/test_invariants.py', 'tests/test_oracle_shift_rows.py', 'tests/test_oracle_sbt.py', 'tests/test_oracle_time0.py', 'tests/test_oracle_glucose.py', 'tests/test_shift_table.py', 'tests/test_covariates_anchor.py', 'tests/test_glucose_view.py', 'tests/test_waterfall_ffill.py',
-              'tests/test_docs_consistency.py', 'tests/test_nick_outputs.py', 'tests/test_decision_coverage.py']
+UNIT_TESTS = 'tests/run_all.py'   # the one test list: every Python and R test file (no patient data)
 REQUIRED_CONFIG_KEYS = [('paths', 'clif'), ('paths', 'raw'), ('paths', 'db'), ('R_timezone',), ('hospital_id_map',), ('parallel',), ('data', 'file')]
 
 
@@ -90,12 +88,16 @@ def preflight(cfg, steps):
     return problems
 
 
-def run_unit_tests():
+def run_unit_tests(cfg):
+    """Every Python and R test through tests/run_all.py (the same list the project tests with). Rscript from config.json is put on PATH for the R tests."""
     print('== unit tests ==', flush=True)
-    for test in UNIT_TESTS:
-        result = subprocess.run([sys.executable, test], cwd=ROOT)
-        if result.returncode != 0:
-            sys.exit(f'{test} failed: fix this before running on real data.')
+    env = dict(os.environ)
+    rscript = shutil.which(cfg.get('rscript_path') or 'Rscript')
+    if rscript:
+        env['PATH'] = os.path.dirname(rscript) + os.pathsep + env.get('PATH', '')
+    result = subprocess.run([sys.executable, UNIT_TESTS], cwd=ROOT, env=env)
+    if result.returncode != 0:
+        sys.exit(f'{UNIT_TESTS} failed: fix this before running on real data.')
     print('unit tests passed\n', flush=True)
 
 
@@ -153,7 +155,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--steps', nargs='+', choices=list(STEPS) + ['all'], default=['all'],
                     help="which notebooks to run, in pipeline order (default: all = wrangler, then regressions)")
-    ap.add_argument('--run-tests', action='store_true', help='run the unit tests (tests/test_prone_day.py, tests/test_sbt_view.py) first')
+    ap.add_argument('--run-tests', action='store_true', help='run every Python and R test (tests/run_all.py) first; stop if any fail')
     ap.add_argument('--check', action='store_true', help='preflight checks only; run nothing')
     ap.add_argument('--timeout', type=int, default=-1, help='per-cell timeout in seconds (default: none; the MICE and glmer cells take a long time)')
     args = ap.parse_args()
@@ -172,7 +174,7 @@ def main():
         return
 
     if args.run_tests:
-        run_unit_tests()
+        run_unit_tests(cfg)
     t0 = time.time()
     print(f'Started {datetime.now():%Y-%m-%d %H:%M}\n', flush=True)
     timings = {}

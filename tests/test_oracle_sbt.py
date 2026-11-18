@@ -45,8 +45,8 @@ def make(seed, n=120):
             mk(ext, ['extubation_time']) if ext else None)
 
 
-def oracle(shifts, resp, intub, para, ph, sp, ext, cap_h=4, start_hour=7):
-    out = {}
+def oracle(shifts, resp, intub, para, ph, sp, ext, cap_h=4, start_hour=7, non_ps_minutes=60):
+    out, removed = {}, []
     tint = dict(zip(intub[H], intub['intubation_local']))
     extd = {r[H]: (r['extubation_time'], r['excluded']) for _, r in ext.iterrows()} if ext is not None else {}
     for hid, dts in shifts.groupby(H)['date']:
@@ -115,15 +115,32 @@ def oracle(shifts, resp, intub, para, ph, sp, ext, cap_h=4, start_hour=7):
             if et is not None and not ex_excl:
                 t1 = t1 or (S <= et < c1)
                 t2 = t2 or (c1 <= et < c2)
+            # non-PS rule: at least 60 minutes of [w0, S) held by a record whose mode is not PS/CPAP (a T-piece name counts as non-PS)
+            non_ps_min = 0
+            m = w0
+            while m < S:
+                k = [i for i, (a, b) in enumerate(holds) if a <= m < b]
+                if k:
+                    mc, mn = str(recs['mode_category'][k[-1]]).lower(), str(recs['mode_name'][k[-1]]).lower()
+                    ps = ('pressure support' in mc) or ('cpap' in mc)
+                    tp = ('t-piece' in mn) or ('t piece' in mn) or ('tpiece' in mn)
+                    non_ps_min += int((not ps) or tp)
+                m += MIN
+            if ((e1 and t1) or s2) and non_ps_min < non_ps_minutes:
+                removed.append((hid, pd.Timestamp(d)))
+                continue
             if (e1 and t1) or s2:
                 out[(hid, pd.Timestamp(d))] = dict(e1=e1, s2=s2, t1=t1, t2=t2, performed=bool(t1 or t2))
-    return out
+    return out, removed
 
 
-def _check(seed):
+def _check(seed, non_ps_hours=1):
     shifts, resp, intub, para, ph, sp, ext = make(seed)
-    got = sm.sbt_shifts(shifts, resp, intub, paralytic=para, ph=ph, spo2=sp, extubation=ext)
-    want = oracle(shifts, resp, intub, para, ph, sp, ext)
+    got = sm.sbt_shifts(shifts, resp, intub, paralytic=para, ph=ph, spo2=sp, extubation=ext, screen_min_non_ps_hours=non_ps_hours)
+    want, removed = oracle(shifts, resp, intub, para, ph, sp, ext, non_ps_minutes=int(non_ps_hours * 60))
+    assert got.attrs['non_ps_rule']['shifts_removed'] == len(removed), (seed, got.attrs['non_ps_rule'], len(removed))
+    if non_ps_hours:
+        assert removed, f'seed {seed}: the non-PS rule removed nothing, so the comparison does not exercise it'
     g = {(r[H], pd.Timestamp(r['date'])): r for _, r in got.iterrows()}
     only_g, only_w = sorted(set(g) - set(want)), sorted(set(want) - set(g))
     assert not only_g and not only_w, (seed, only_g[:3], only_w[:3])
@@ -141,11 +158,16 @@ def test_sbt_shifts_match_the_naive_oracle_on_seeded_cohorts():
     assert rows > 40 and 5 < performed < rows and e1 > 5 and s2 > 5, stats
 
 
+def test_with_the_non_ps_rule_off_the_oracle_still_agrees():
+    for s in (5, 17):
+        _check(s, non_ps_hours=0)
+
+
 def test_the_oracle_is_sensitive_to_a_changed_rule():
     shifts, resp, intub, para, ph, sp, ext = make(5)
-    base = oracle(shifts, resp, intub, para, ph, sp, ext)
-    alt = oracle(shifts, resp, intub, para, ph, sp, ext, cap_h=2)
-    assert base != alt
+    base = oracle(shifts, resp, intub, para, ph, sp, ext)[0]
+    assert base != oracle(shifts, resp, intub, para, ph, sp, ext, cap_h=2)[0]
+    assert base != oracle(shifts, resp, intub, para, ph, sp, ext, non_ps_minutes=0)[0]
 
 
 if __name__ == '__main__':

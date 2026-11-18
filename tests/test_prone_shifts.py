@@ -250,6 +250,46 @@ def test_low_fio2_ends_the_state_only_as_a_sensitivity():
     d = run(grid=grid, off_on_low_fio2=True, gas_rows=[(at(30, S1), 100, True, True)])   # qualifying gas 03-06 13:00 -> ON from 14:00
     assert row(d, 2)['prone_in_state_hours'] == 17 and row(d, 3)['prone_in_state_hours'] == 24       # 14:00 .. 06:59 = 17 h
 
+# ------------------------------------------------------------------ 48 h timeout (Nick 11/13 sensitivity)
+def test_timeout_turns_the_state_off_48_h_after_entry_when_no_gas_meets_the_physiology():
+    # entry 03-03 16:00, no gases: ON until 03-05 15:59, OFF from 03-05 16:00 -> shift 1 has 9 in-state hours (07..15), shifts 2 and 3 none
+    assert len(run()) == 3
+    d = run(state_timeout_hours=48)
+    assert len(d) == 1 and row(d, 1)['prone_in_state_hours'] == 9 and row(d, 1)['prone_exposure_hours'] == 9 and row(d, 1)['prone_opportunity']
+
+def test_timeout_clock_restarts_at_each_gas_meeting_the_physiology_47_h_on_49_h_off():
+    # qualifying gas drawn 03-05 10:20 (draw hour 10:00): the clock restarts at 10:00, so 03-07 09:00 (47 h) is ON and 03-07 10:00 (48 h) is OFF
+    d = run(gas_rows=[(at(3.33, S1), 100, True, True)], state_timeout_hours=48)
+    assert row(d, 1)['prone_in_state_hours'] == 24 and row(d, 2)['prone_in_state_hours'] == 24
+    assert row(d, 3) is None                                                         # shift 3 has 3 in-state hours (07..09): under 4, no ding
+    d = run(gas_rows=[(at(3.33, S1), 100, True, True)], state_timeout_hours=49)
+    assert row(d, 3)['prone_in_state_hours'] == 4 and row(d, 3)['prone_opportunity']   # 49 h: 07..10 ON (4 h) -> a ding
+
+def test_a_prone_start_after_the_timeout_is_not_credited_and_a_new_qualifying_gas_turns_the_state_back_on():
+    pr = [(at(27, S1), 'prone'), (at(31, S1), 'not_prone')]                          # prone 03-06 10:00 to 14:00
+    assert row(run(pr), 2)['prone_credit']                                           # primary: credited
+    d = run(pr, state_timeout_hours=48)
+    assert row(d, 2) is None                                                         # timed out 03-05 16:00: no opportunity, no credit
+    d = run(pr, gas_rows=[(at(25.5, S1), 100, True, True)], state_timeout_hours=48)  # qualifying gas 03-06 08:30 -> ON from 09:00
+    assert row(d, 2)['prone_credit']
+
+def test_variants_never_exceed_the_primary_and_land_on_the_primary_rows():
+    pr = [(at(27, S1), 'prone'), (at(31, S1), 'not_prone')]
+    prim = run(pr)
+    t48 = run(pr, state_timeout_hours=48)
+    low = run(pr, off_on_low_fio2=True)
+    out, cnt = ps.variant_columns(prim, t48, 't48')
+    assert len(out) == len(prim) and out['prone_opportunity_t48'].tolist() == [True, False, False]
+    assert not (out['prone_credit_t48'] & ~out['prone_credit']).any() and not (out['prone_opportunity_t48'] & ~out['prone_opportunity_inherit']).any()
+    assert cnt['t48_opportunity_rows'] == 1 and cnt['t48_credited_rows'] == 0 and cnt['t48_rows_provider_differs'] == 0
+    out2, _ = ps.variant_columns(out, low, 'lowfio2')
+    assert out2['prone_credit_lowfio2'].tolist() == out2['prone_credit'].tolist()     # FiO2 0.8 throughout: the low-FiO2 switch changes nothing
+    bad = t48.assign(shift_start=t48['shift_start'] + pd.Timedelta(hours=1))
+    try:
+        ps.variant_columns(prim, bad, 't48'); raise AssertionError('a variant row without a primary row must fail')
+    except AssertionError as e:
+        assert 'no primary row' in str(e)
+
 def test_arrived_prone_episode_is_never_a_start_and_its_hours_are_inherited():
     # first-ever record prone 03-04 12:00, not_prone 03-05 12:00: S1 hours 07..11 prone (5), start not counted
     d = run([(pd.Timestamp('2020-03-04 12:00'), 'prone'), (pd.Timestamp('2020-03-05 12:00'), 'not_prone')], pre=False)

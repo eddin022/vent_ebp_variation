@@ -20,18 +20,21 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [ ] Run `vent_ebp_wrangler.ipynb`, then `vent_ebp_regressions.ipynb`, top to bottom (`python run_pipeline.py --run-tests`). Read the `ebp_diagnostics/` integrity file first (every check must PASS), then the provider-table printout, `prone_drop_reason_counts.csv`, `prone_rule_ladder.csv`, `prone_flowchart_counts.csv`, `sbt_flowchart_counts.csv`, `sup_flowchart_counts.csv`, `base_rule_attending_before_after.csv`, `prone_attending_counts_by_min_rows.csv`.
 - [ ] Verify the printed site values: SUP `mar_action_category` values (`SUP_NOT_GIVEN_ACTIONS`), SBT mode and code-status categories (`SBT_COMFORT_CODE_STATUS`), which `clifpy` version built the hourly table.
 - [ ] Hypoglycemia MOR (1.077 on 10/13, about 1.02 later): run `compare_lme4_fits.R` on `intermediate_outputs/hypo_data_for_refit.rds` under the old and the new lme4 / Matrix; pin the version in `r_requirements.yaml` (currently `r-lme4=1.1_37`).
+- [ ] SUP jump: read `sup_by_hospital_year.csv` to name the hospital; Nick's missing-data check is a rerun on the other data build (switch `config.json`).
+- [ ] Send Nick the SBT race OR (0.73 for Black patients on 11/12) from the rerun under the new screen rule, before anything is written.
+- [ ] Deferred (Casey 11/17, come back later): clifpy version from the run info, 1,923 vs 1,972 attendings, hyperglycemia funnel vs model rows, per-sample imputation runtime.
 - [ ] Look at the real ARDS sensitivity: `t_enrollment` can equal the first prone time, so the enrollment shift can be prone by construction.
 
 ## Open (see `ask_nick.md`)
 
-- [ ] The 10-row attending minimum on the real counts; the Time 0 covariate anchor; the comfort-care source; whether `prov_npi_shifted` is truly 7 AM to 7 AM.
+- [ ] The 10-row attending minimum on the real counts; the Time 0 covariate anchor; the comfort-care source (kept as built, Casey 11/17); whether `prov_npi_shifted` is truly 7 AM to 7 AM (confirmed, Casey 11/17).
 
 ## Proposed, not decided
 
 - [ ] MICU-only glucose runs (MICU-only raised the MOR in the LPV paper).
 - [ ] Admission-year odds ratios around PROSEVA (needs a run with no 2014 floor); CRRT / devices as a severity marker.
-- [ ] Uncertainty intervals for MOR, ICC and provider AOR / rates: MOR/ICC use a delta-method Wald SE on the attending SD (crude for a variance component). Decide whether profile-likelihood or bootstrap intervals are needed for JAMA.
-- [ ] Imputation with the outcome and the attending in the imputation model (review M8).
+- [x] Uncertainty intervals for MOR and ICC: **decided with Nick 11/17**: the fast nAGQ = 0 profile (likelihood-ratio) interval for the attending SD on every imputed fit, pooled across imputations, for every model; the delta-method Wald interval is dropped. Implemented 11/17 (`pool_variance_ci.R`, `summarize_model`); not yet run on real data. Provider AOR / rate intervals are unchanged (`condVar`).
+- [x] Imputation with the outcome (review M8): Nick 11/13, the outcome goes in and the attending stays out; implemented 11/17 as one imputation per model sample (`impute_sample` in the regression notebook). Not yet run on real data (runtime of the extra glucose and SBT imputations unknown).
 - [ ] Plots and the trends/sites section (next meeting).
 
 ## History (before the shift redesign)
@@ -88,7 +91,7 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 
 - [ ] MICU-only glucose runs (MICU-only raised the MOR in the LPV paper).
 - [ ] Admission-year odds ratios around PROSEVA (needs a run with no 2014 floor); CRRT / devices as a severity marker.
-- [ ] Uncertainty intervals for MOR, ICC and provider AOR / rates: MOR/ICC use a delta-method Wald SE on the attending SD (crude for a variance component) and AOR/rate intervals use `condVar`, ignoring uncertainty in the fixed effects and variance component. Decide whether profile-likelihood or bootstrap intervals are needed for JAMA.
+- [x] Uncertainty intervals for MOR and ICC: decided with Nick 11/17 (fast nAGQ = 0 profile interval for every model, Wald dropped; see above). Still open: AOR/rate intervals use `condVar`, ignoring uncertainty in the fixed effects and variance component.
 - [ ] Add a `hosp_with_abg_in_network` style count to the prone flowchart if the network exclusion matters there.
 - [ ] Plots and the trends/sites section (next meeting).
 

@@ -47,3 +47,21 @@ def next_shift_start(ts, start_hour=None):
     t = pd.Series(ts) if not isinstance(ts, pd.Series) else ts
     out = s.where(s.values == t.values, s + pd.Timedelta(days=1))
     return out if isinstance(ts, pd.Series) else out.to_numpy()
+
+
+# ---- FiO2 cleaning (Nick 11/13, N17): a raw fio2_set above 1 is a data-entry error (mostly 3 to 5, a dropped decimal), not a percent table.
+# It is set to missing wherever the wrangler reads the RAW respiratory table (shift vent fields, vent_daily, the SBT inputs, the SF ratio).
+# The hourly table is already clean (Nick); the wrangler asserts that instead of cleaning it. A missing FiO2 then behaves like any blank FiO2
+# (for example the SBT screen passes a blank FiO2, as in Nick's screen email).
+FIO2_MAX_FRACTION = 1.0
+
+
+def register_fio2_clean(con, max_fraction=FIO2_MAX_FRACTION):
+    """DuckDB macro fio2_clean(x): NULL when x > max_fraction, else x (NULL stays NULL)."""
+    con.sql(f"CREATE OR REPLACE TEMP MACRO fio2_clean(x) AS CASE WHEN x > {float(max_fraction)} THEN NULL ELSE x END")
+
+
+def clean_fio2(values, max_fraction=FIO2_MAX_FRACTION):
+    """pandas version of fio2_clean: values above max_fraction become NaN."""
+    s = pd.to_numeric(pd.Series(values), errors='coerce')
+    return s.where(~(s > max_fraction))

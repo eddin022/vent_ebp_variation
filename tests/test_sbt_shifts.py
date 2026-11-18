@@ -133,11 +133,69 @@ def test_paralytic_running_through_the_whole_morning_leaves_no_row():
     o = run({'a': dict(para=[(at(2), 5.), (at(5), 5.), (at(8), 5.), (at(11), 5.), (at(14), 5.)])})   # each row runs to the next (3 h) , last 4 h
     assert not has(o, 'a')
 
-def test_patient_resting_on_pressure_support_is_credited_and_flagged():
+def test_patient_resting_on_pressure_support_is_credited_and_flagged_when_the_non_ps_rule_is_off():
     base = {t: PS_REC() for t in pd.date_range(T0, at(23), freq='h')}
-    r = run({'a': dict(edits=base)}).loc['a']
+    r = run({'a': dict(edits=base)}, screen_min_non_ps_hours=0).loc['a']
     assert r['sbt_performed'] and r['sbt_ps_at_screen']
     assert not run({'a': dict()}).loc['a', 'sbt_ps_at_screen']
+
+# ------------------------------------------------------------------ non-PS rule (Nick 11/13; whole shift out, Casey 11/17)
+def _ps_hours(h0, h1, day=D):
+    return {t: PS_REC() for t in pd.date_range(at(h0, day=day), at(h1, day=day), freq='h')}
+
+def test_ps_the_whole_screen_window_takes_the_shift_out_even_though_screen_2_passes():
+    edits = {t: PS_REC() for t in pd.date_range(T0, at(23), freq='h')}      # PS all night and all morning: screen 2 passes on the 08:00 PS record
+    o = run({'a': dict(edits=edits)})
+    assert not has(o, 'a')
+    assert o.attrs['non_ps_rule'] == dict(shifts_removed=1, removed_credited_under_old_rule=1, removed_with_extubation_in_chances=0, removed_window_fully_charted=1, removed_window_partly_uncharted=0)
+
+def test_ps_overnight_then_extubated_in_the_morning_is_removed_and_counted():
+    edits = _ps_hours(-30, 7)
+    o = run({'a': dict(edits=edits, end=at(8), extub=(at(9), False))})              # last IMV record 08:00, extubated 09:00 (chance 1)
+    assert not has(o, 'a') and o.attrs['non_ps_rule']['removed_with_extubation_in_chances'] == 1
+
+def test_ps_from_01_00_then_back_to_volume_control_at_08_00_is_still_out():
+    edits = _ps_hours(-30, 7)                                               # PS from the previous evening to 07:00 (incl.), volume control from 08:00
+    o = run({'a': dict(edits=edits)})
+    assert not has(o, 'a')
+
+def test_one_hour_of_volume_control_in_the_window_keeps_the_shift():
+    edits = _ps_hours(-30, 7)
+    edits.pop(at(1))                                                        # the 01:00 record stays volume control and holds until the 02:00 PS record: 60 min
+    r = run({'a': dict(edits=edits)}).loc['a']
+    assert r['sbt_eligible']
+
+def test_59_minutes_of_volume_control_is_not_enough():
+    edits = _ps_hours(-30, 7)
+    edits.pop(at(1))
+    o = run({'a': dict(edits=edits, add=[(at(1, 59), PS_REC())])})        # volume control 01:00-01:59, PS again from 01:59
+    assert not has(o, 'a')
+    assert run({'a': dict(edits=edits, add=[(at(2), PS_REC())])}).shape[0] == 1   # the same with PS back at 02:00 (60 min) keeps it
+
+def test_ps_at_the_screen_with_earlier_non_ps_time_keeps_the_shift():
+    edits = _ps_hours(3, 7)                                                 # volume control 01:00-03:00, PS 03:00-07:00 and at S
+    r = run({'a': dict(edits=edits)}).loc['a']
+    assert r['sbt_eligible'] and r['sbt_ps_at_screen']
+
+def test_a_t_piece_record_counts_as_non_ps_time():
+    edits = _ps_hours(-30, 7)
+    edits[at(3)] = PS_REC(mode_name='t-piece')                              # category PS/CPAP but named T-piece: 03:00-04:00 counts as non-PS
+    assert has(run({'a': dict(edits=edits)}), 'a')
+
+def test_minimum_0_restores_the_old_behaviour_and_the_limits_columns_are_unchanged_by_the_rule():
+    edits = {t: PS_REC() for t in pd.date_range(T0, at(23), freq='h')}
+    assert has(run({'a': dict(edits=edits)}, screen_min_non_ps_hours=0), 'a')
+    plain = run({'a': dict()}); off = run({'a': dict()}, screen_min_non_ps_hours=0)
+    cols = ['sbt_t1_with_limits', 'sbt_t2_with_limits', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sbt_performed']
+    assert plain[cols].equals(off[cols])
+
+def test_an_uncharted_gap_in_the_window_is_counted_separately():
+    # PS at 22:00 the night before (holds 4 h, to 02:00), nothing charted 02:00-05:00, PS from 05:00
+    cases = {'a': dict(edits=_ps_hours(-30, 7), add=[])}
+    sh, resp, intub, para, ph, spo2, ext = build(cases)
+    resp = resp[~((resp['ts'] > at(-2)) & (resp['ts'] < at(5)))]
+    o = sm.sbt_shifts(sh, resp, intub, para, ph, spo2, ext)
+    assert o.empty and o.attrs['non_ps_rule']['removed_window_partly_uncharted'] == 1 and o.attrs['non_ps_rule']['removed_window_fully_charted'] == 0
 
 # ------------------------------------------------------------------ screen thresholds (strict, Nick's email)
 def e1(edits=None, **kw):

@@ -24,8 +24,11 @@ WRANGLER = {'SHIFT_START_HOUR': '7', 'PRONE_ENTRY_DESIGN': "'barker'", 'PRONE_SE
             'PRONE_ENTRY_BIN1_END_HOURS': '36', 'PRONE_ENTRY_BIN2_END_HOURS': '72', 'PRONE_ENTRY_PRONED_WITHIN_HOURS': '24', 'PRONE_HOLD_CAP_HOURS': '24',
             'PRONE_LATE_ONSET_MIN_HOURS': '12', 'PRONE_LATE_ONSET_MAX_HOURS': '48', 'PRONE_PF_MAX': '150', 'PRONE_FIO2_MIN': '0.6', 'PRONE_PEEP_MIN': '5',
             'HYPERGLYCEMIA_THRESHOLD_MGDL': '180', 'HYPOGLYCEMIA_THRESHOLD_MGDL': '50', 'HYPERGLYCEMIA_MAX_GAP_HOURS': '6', 'SBT_MIN_IMV_HOURS_BEFORE_ELIGIBLE': '24',
-            'SBT_COMFORT_DEATH_HOURS': '12', 'SBT_PARALYTIC_LOOKBACK_HOURS': '2'}
-REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '10', 'PRONE_PRIMARY_SAMPLE': '"pooled"'}
+            'SBT_COMFORT_DEATH_HOURS': '12', 'SBT_PARALYTIC_LOOKBACK_HOURS': '2',
+            # the 11/13 decisions (plans/261116.md): SBT non-PS screen hour, SUP dose present, prone timeout as a sensitivity only, the transfer definition
+            'SBT_SCREEN_MIN_NON_PS_HOURS': '1', 'SUP_REQUIRE_DOSE': 'True', 'PRONE_STATE_TIMEOUT_HOURS': 'None', 'PRONE_SENS_TIMEOUT_HOURS': '48',
+            'TRANSFER_VENT_WITHIN_HOURS': '2', 'TRANSFER_ADMISSION_TYPES': "('osh', 'facility')"}
+REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '1', 'PRONE_PRIMARY_SAMPLE': '"pooled"', 'PROFILE_LEVEL': '0.95', 'PROFILE_MAX_SD': '5', 'run_sensitivity_analyses': 'FALSE'}
 
 def test_wrangler_constants_exist_with_the_documented_defaults():
     for name, want in WRANGLER.items():
@@ -52,10 +55,15 @@ def test_python_function_defaults_match_the_docs():
     d = sm.SBT_DEFAULTS
     assert (d['screen_peep_max'], d['screen_fio2_max'], d['screen_ph_min'], d['screen_spo2_min'], d['apply_limits'], d['min_hours_since_intubation']) == (10, 0.5, 7.2, 88, False, 24)
     assert sig(sm.sup_rows)['runway_hours'] == 48
+    assert d['screen_min_non_ps_hours'] == 1 and s['state_timeout_hours'] is None                       # 11/13: the non-PS rule is on; the timeout is a sensitivity only
+    assert sig(sm.given_doses)['require_dose'] is True and sig(sm.transfer_flag)['within_hours'] == 2 and sig(sm.transfer_flag)['transfer_types'] == ('osh', 'facility')
+    import shift_logic as sl
+    assert sl.FIO2_MAX_FRACTION == 1.0
 
 def test_tracked_docs_do_not_state_retired_rules_as_current():
     banned = ["Anna's windows", "owns the whole day", "prone_cohort_entry", "prone_day_one", "sup72", "day-level prone", "5 h after intubation on day 1",
-              "procedural location in the 48 h before meeting criteria"]
+              "procedural location in the 48 h before meeting criteria", "`MIN_PROVIDER_OPPORTUNITY_DAYS = 10`", "MIN_PROVIDER_OPPORTUNITY_DAYS = 10 rows",
+              "Wald intervals for MOR"]
     for f in ['proning_methods.md', 'prone_method_summary.md', 'README.md', 'ask_nick.md', 'CLAUDE.md']:
         txt = open(os.path.join(ROOT, f), encoding='utf-8').read()
         for b in banned:

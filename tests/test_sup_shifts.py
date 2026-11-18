@@ -29,10 +29,24 @@ def run(rows=(), **kw):
     return sm.sup_rows(cohort(**{k: v for k, v in kw.items() if k in ('pid', 'end_h', 'intub')}), d, provider())
 
 # ------------------------------------------------------------------ given doses only (N11, M3)
-def test_given_doses_drops_not_given_held_and_zero_doses_but_keeps_blank_action_and_blank_dose():
+def test_given_doses_drops_not_given_held_zero_and_missing_doses_but_keeps_a_blank_action_with_a_dose():
     d = doses([(at(1), 'given', 40), (at(2), 'not_given', 40), (at(3), 'HELD', 40), (at(4), 'given', 0), (at(5), None, 40), (at(6), 'given', np.nan)])
     out = sm.given_doses(d)
-    assert out['ts'].tolist() == [at(1), at(5), at(6)]
+    assert out['ts'].tolist() == [at(1), at(5)]                                    # a missing dose no longer counts (Nick 11/13)
+    assert sm.given_doses(d, require_dose=False)['ts'].tolist() == [at(1), at(5), at(6)]   # the 11/12 rule, kept for the flip count
+
+# ------------------------------------------------------------------ a dose must be present (Nick 11/13)
+def test_started_with_no_dose_does_not_credit_but_given_with_a_dose_does():
+    assert run([(at(3), 'given', 5)]).iloc[0]['sup']
+    assert not run([(at(3), 'started', np.nan)]).iloc[0]['sup']
+    assert not run([(at(3), 'started', 0)]).iloc[0]['sup']
+    assert not run([(at(3), 'held', 5)]).iloc[0]['sup']
+    assert run([(at(3), 'started', 8)]).iloc[0]['sup']                              # "started" WITH a dose counts (every action except the not-given list)
+    assert not run([(at(3), 'stopped', 8)]).iloc[0]['sup']
+
+def test_a_dose_given_as_text_is_read_as_a_number():
+    d = doses([(at(3), 'given', 40)]); d['dose'] = d['dose'].astype(str)
+    assert len(sm.given_doses(d)) == 1
 
 # ------------------------------------------------------------------ credit and ding
 def test_dose_at_hour_3_credits_the_attending_at_the_dose_hour():

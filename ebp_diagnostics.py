@@ -707,6 +707,15 @@ The writer refuses to save a file that has an identifier-like column or an unsup
 """.format(mq=MIN_N_QUANTILES, mp=MIN_PROVIDERS_QUANTILES, mpd=MIN_PROVIDER_DAYS)
 
 
+def _pkg_version(name):
+    """Installed version of a package, or 'not installed' (the run info records the clifpy version that built the hourly table's environment)."""
+    try:
+        from importlib.metadata import version
+        return version(name)
+    except Exception:
+        return 'not installed'
+
+
 def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='final_df'):
     """Write every diagnostic file to out_dir and return {filename: DataFrame}."""
     constants = {k: v for k, v in (constants or {}).items()
@@ -724,7 +733,9 @@ def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='
         ('python', platform.python_version()), ('pandas', pd.__version__), ('numpy', np.__version__),
         ('timezone_setting', timezone or ''), ('min_cell', MIN_CELL), ('min_provider_days', MIN_PROVIDER_DAYS),
         ('prone_min_admit_year', PRONE_MIN_ADMIT_YEAR),
-        ('prone_gate', f'PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}, supine daytime gas, day-one entry gate'),
+        ('duckdb', _pkg_version('duckdb')), ('clifpy', _pkg_version('clifpy')),
+        ('prone_gate', f'PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; Barker Time 0 windows (sustained 0-36 h + 36-72 h, or nonsustained '
+                       'and proned within 24 h), then shift rows from the first 07:00 after the window'),
         ('ebps_evaluated', ', '.join(defs)),
         ('ebps_skipped_missing_columns', '; '.join(f'{k}: {", ".join(v)}' for k, v in skipped.items())),
         ('n_columns_used', df.shape[1]),
