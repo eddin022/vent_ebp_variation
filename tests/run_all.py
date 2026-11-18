@@ -4,13 +4,18 @@ test_exports.py and the parquet contract in test_regression_helpers.R have outpu
 Versions are printed first (Nick's review could not run the SBT test on his machine: DuckDB / pandas version mismatch)."""
 import os, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '..'))
-PY_TESTS = ['test_prone_day.py', 'test_prone_phase1.py', 'test_prone_shifts.py', 'test_prone_audit.py', 'test_sbt_shifts.py', 'test_sup_shifts.py', 'test_data_rules.py', 'test_invariants.py',
+PY_TESTS = ['test_prone_day.py', 'test_prone_phase1.py', 'test_prone_shifts.py', 'test_prone_audit.py', 'test_sbt_shifts.py', 'test_sup_shifts.py', 'test_data_rules.py', 'test_r_env.py', 'test_invariants.py',
             'test_oracle_shift_rows.py', 'test_oracle_sbt.py', 'test_oracle_time0.py', 'test_oracle_glucose.py', 'test_shift_table.py', 'test_covariates_anchor.py', 'test_glucose_view.py', 'test_waterfall_ffill.py', 'test_docs_consistency.py', 'test_exports.py', 'test_nick_outputs.py',
             'test_decision_coverage.py']
 R_TESTS = ['test_regression_helpers.R', 'test_pool_variance_ci.R']
 
 def versions():
     import duckdb, pandas, numpy
+    for mod in (duckdb, pandas, numpy):   # a half-removed install (files locked during `uv sync` on Windows) imports as an empty namespace package
+        if getattr(mod, '__file__', None) is None or not hasattr(mod, '__version__'):
+            sys.exit(f"'{mod.__name__}' is not a working install in {sys.executable} (found at {list(getattr(mod, '__path__', []))}). "
+                     f"Close every Jupyter kernel / VS Code window using this .venv, then run: uv sync --reinstall-package {mod.__name__} "
+                     f"(or delete .venv and run uv sync).")
     try:
         import clifpy; c = getattr(clifpy, '__version__', '?')
     except Exception:
@@ -35,14 +40,19 @@ def main():
         print(f"{'PASS' if ok else 'FAIL'}  {t:34s} {last[:70]}  ({time.time() - t0:.0f}s)")
         if not ok:
             failed.append(t); print(r.stdout[-1200:], r.stderr[-1500:])
-    if shutil.which('Rscript'):
+    rscript = os.environ.get('EBP_RSCRIPT') or shutil.which('Rscript')   # run_pipeline.py sets EBP_RSCRIPT to the R environment's Rscript
+    if rscript:
         for t in R_TESTS:
             t0 = time.time()
-            r = subprocess.run(['Rscript', os.path.join(HERE, t)], cwd=ROOT, capture_output=True, text=True)
+            r = subprocess.run([rscript, os.path.join(HERE, t)], cwd=ROOT, capture_output=True, text=True)
             ok = r.returncode == 0
             print(f"{'PASS' if ok else 'FAIL'}  {t:34s} {(r.stdout.strip().splitlines() or [''])[-1][:70]}  ({time.time() - t0:.0f}s)")
             if not ok:
-                failed.append(t); print(r.stdout[-1200:], r.stderr[-1500:])
+                failed.append(t)
+                print(f'  ran: {rscript} {os.path.join(HERE, t)}  ->  exit code {r.returncode}')
+                print(r.stdout[-1200:], r.stderr[-1500:])
+                if not (r.stdout.strip() or r.stderr.strip()):
+                    print('  (no output at all: run the line above by hand in the same shell to see the error)')
     else:
         print('SKIP  R tests (Rscript not found)')
     if '--mutation' in sys.argv:

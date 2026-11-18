@@ -69,6 +69,8 @@ def test_tracked_docs_do_not_state_retired_rules_as_current():
               "procedural location in the 48 h before meeting criteria", "`MIN_PROVIDER_OPPORTUNITY_DAYS = 10`", "MIN_PROVIDER_OPPORTUNITY_DAYS = 10 rows",
               "Wald intervals for MOR"]
     for f in ['proning_methods.md', 'prone_method_summary.md', 'README.md', 'ask_nick.md', 'CLAUDE.md']:
+        if f == 'CLAUDE.md' and not os.path.exists(os.path.join(ROOT, f)):
+            continue                                                            # gitignored: only on the development machine, not at the site
         txt = open(os.path.join(ROOT, f), encoding='utf-8').read()
         for b in banned:
             assert b not in txt, f'{f} still says {b!r}'
