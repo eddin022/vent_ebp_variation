@@ -183,9 +183,10 @@ check(grepl("interval failed", h, fixed = TRUE) && grepl("2,336,887,039.2", h, f
 check(grepl("profile-likelihood", h, fixed = TRUE) && !grepl("Wald", h, fixed = TRUE), "the footnote names the profile method; no Wald")
 
 # ---- sensitivity switches (Nick 11/13 named ON; everything else OFF, Casey 11/17) ------------------------------------------------------------------------------------------------
-sw <- new.env(); quiet(eval(parse(text = cell_with("run_sensitivity_analyses <- FALSE")), envir = sw))
+sw <- new.env(); quiet(eval(parse(text = cell_with("run_sensitivity_analyses <- ")), envir = sw))
 on <- names(sw$SENS)[sw$SENS]
 check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_from_2022", "sup_by_hospital", "sup_daily")), paste("switches ON:", paste(on, collapse = ", ")))
+sw$run_sensitivity_analyses <- FALSE
 check(!sw$sens_on("prone_t48"), "with the gate off nothing runs (Stage A)")
 sw$run_sensitivity_analyses <- TRUE
 check(sw$sens_on("prone_t48") && !sw$sens_on("prone_ards") && inherits(tryCatch(sw$sens_on("nope"), error = function(e) e), "error"), "gate on: only the switched-on ones run; an unknown name stops")

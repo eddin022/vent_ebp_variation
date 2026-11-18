@@ -38,7 +38,8 @@ n_run = 0; REAL_PLOT_FUNS = []
 for i, s in code:
     if s.startswith('library(jsonlite)') or s.startswith('config <- jsonlite::fromJSON'): continue        # replaced above
     s = s.replace('m         <- 5', 'm         <- 2').replace('future::plan(multisession, workers = max_workers)', 'future::plan(future::sequential)')
-    if os.environ.get('EBP_SENSITIVITIES') == '1': s = s.replace('run_sensitivity_analyses <- FALSE', 'run_sensitivity_analyses <- TRUE')   # full check; default follows the notebook (off)
+    if os.environ.get('EBP_SENSITIVITIES') == '1': s = s.replace('run_sensitivity_analyses <- FALSE', 'run_sensitivity_analyses <- TRUE')   # full check; default follows the notebook
+    if os.environ.get('EBP_SENSITIVITIES') == '0': s = s.replace('run_sensitivity_analyses <- TRUE', 'run_sensitivity_analyses <- FALSE')   # primary pass only
     R.append(f'cat("--- cell {i}\\n")\n' + s)
     if not have_patchwork and ('provider_proportion_plot <- function(' in s or 'random_effect_aor <- function(' in s or 'create_forest_plot <- function(' in s):
         name = 'provider_proportion_plot' if 'provider_proportion_plot <- function(' in s else 'random_effect_aor' if 'random_effect_aor <- function(' in s else 'create_forest_plot'

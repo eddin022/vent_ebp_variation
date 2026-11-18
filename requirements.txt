@@ -1,9 +1,13 @@
+clifpy
 duckdb
 ipykernel
 matplotlib
+nbclient
+nbformat
 numpy
 openpyxl
 pandas
+polars<2
 pyarrow
-seaborn
 scipy
+seaborn

@@ -28,7 +28,7 @@ WRANGLER = {'SHIFT_START_HOUR': '7', 'PRONE_ENTRY_DESIGN': "'barker'", 'PRONE_SE
             # the 11/13 decisions (plans/261116.md): SBT non-PS screen hour, SUP dose present, prone timeout as a sensitivity only, the transfer definition
             'SBT_SCREEN_MIN_NON_PS_HOURS': '1', 'SUP_REQUIRE_DOSE': 'True', 'PRONE_STATE_TIMEOUT_HOURS': 'None', 'PRONE_SENS_TIMEOUT_HOURS': '48',
             'TRANSFER_VENT_WITHIN_HOURS': '2', 'TRANSFER_ADMISSION_TYPES': "('osh', 'facility')"}
-REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '1', 'PRONE_PRIMARY_SAMPLE': '"pooled"', 'PROFILE_LEVEL': '0.95', 'PROFILE_MAX_SD': '5', 'run_sensitivity_analyses': 'FALSE'}
+REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '1', 'PRONE_PRIMARY_SAMPLE': '"pooled"', 'PROFILE_LEVEL': '0.95', 'PROFILE_MAX_SD': '5'}
 
 def test_wrangler_constants_exist_with_the_documented_defaults():
     for name, want in WRANGLER.items():
@@ -40,6 +40,10 @@ def test_regression_constants_exist_with_the_documented_defaults():
     for name, want in REGRESSION.items():
         got = const('vent_ebp_regressions.ipynb', name)
         assert got is not None and got.split()[0] == want, f'{name}: documented {want}, code {got}'
+
+def test_the_sensitivity_gate_is_a_plain_switch():
+    got = const('vent_ebp_regressions.ipynb', 'run_sensitivity_analyses')     # a run switch, not a rule: either value is valid (Casey turns it on for a run)
+    assert got is not None and got.split()[0] in ('TRUE', 'FALSE'), got
 
 def test_python_function_defaults_match_the_docs():
     sig = lambda f: {k: v.default for k, v in inspect.signature(f).parameters.items() if v.default is not inspect.Parameter.empty}
