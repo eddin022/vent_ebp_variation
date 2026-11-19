@@ -5,6 +5,7 @@
     python run_pipeline.py --steps regressions
     python run_pipeline.py --run-tests        # unit tests first (hand-built cases, no patient data), stop if any fail
     python run_pipeline.py --check            # preflight only: config, tools, kernels, inputs; runs nothing
+    python run_pipeline.py --show-error       # after a failure: the failing cell, what it printed and its error message, from the saved copy
 
 Each notebook is executed top to bottom in the repository root (the notebooks read `config.json` from the working directory), exactly as
 "Run All" would. The source notebooks are never modified. The executed copies, with every cell's output, are written to
@@ -178,6 +179,28 @@ def run_unit_tests():
     print('unit tests passed\n', flush=True)
 
 
+def _plain(text):
+    return re.sub(r'\x1b\[[0-9;]*m', '', text)   # drop the ANSI colours of tracebacks
+
+
+def describe_failure(nb, n_text=2500, n_trace=800):
+    """The failing cell of an executed notebook: its index and first line, the end of what it printed (e.g. which sensitivity was being fitted),
+    the ERROR MESSAGE itself, then the end of the traceback (an R call stack alone is long and does not say what went wrong)."""
+    for i, cell in enumerate(nb.cells):
+        errs = [o for o in cell.get('outputs', []) if o.get('output_type') == 'error']
+        if not errs:
+            continue
+        err = errs[0]
+        printed = _plain(''.join(o.get('text', '') for o in cell.outputs if o.get('output_type') == 'stream'))
+        first = (cell.source.strip().splitlines() or [''])[0][:100]
+        trace = _plain('\n'.join(err.get('traceback', [])))
+        return (f'failing cell {i}: {first}\n'
+                f'--- end of what the cell printed ---\n{printed[-n_text:].rstrip()}\n'
+                f'--- error ---\n{err.get("ename", "")}: {_plain(err.get("evalue", ""))}\n'
+                f'--- end of the traceback ---\n{trace[-n_trace:]}')
+    return 'no cell with an error output was found'
+
+
 def execute_notebook(name, timeout, r_exe=None):
     """Execute one notebook in place of Run All and save the executed copy. Returns the elapsed seconds; exits on a cell error.
     r_exe: the R that runs an R ('ir') notebook (the activated environment's)."""
@@ -194,6 +217,8 @@ def execute_notebook(name, timeout, r_exe=None):
     started = time.time()
 
     async def on_start(cell, cell_index):
+        if cell.cell_type != 'code':   # nbclient calls this for markdown cells too (they repeated the counter)
+            return
         first = (cell.source.strip().splitlines() or [''])[0][:80]
         print(f'  [{done["n"] + 1}/{total}] cell {cell_index}: {first}', flush=True)
 
@@ -221,11 +246,11 @@ def execute_notebook(name, timeout, r_exe=None):
         if sys.platform == 'win32':
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())   # required by the zmq kernel client on Windows
         client.execute()
-    except CellExecutionError as e:
+    except CellExecutionError:
         nbformat.write(nb, out)
         print(f'\n!! {name} failed after {fmt(time.time() - started)} at code cell {done["n"]}/{total}.', flush=True)
-        print(re.sub(r'\x1b\[[0-9;]*m', '', str(e))[-1800:], flush=True)   # drop the ANSI colours of the traceback
-        print(f'The executed copy up to the failing cell is saved in {out}', flush=True)
+        print(describe_failure(nb), flush=True)
+        print(f'The executed copy up to the failing cell is saved in {out} (show this again: python run_pipeline.py --show-error)', flush=True)
         sys.exit(1)
     nbformat.write(nb, out)
     elapsed = time.time() - started
@@ -240,8 +265,17 @@ def main():
     ap.add_argument('--run-tests', action='store_true', help='run every Python and R test (tests/run_all.py) first; stop if any fail')
     ap.add_argument('--check', action='store_true', help='preflight checks only; run nothing')
     ap.add_argument('--timeout', type=int, default=-1, help='per-cell timeout in seconds (default: none; the MICE and glmer cells take a long time)')
+    ap.add_argument('--show-error', action='store_true', help='print the failing cell, its output and its error from the executed copies; run nothing')
     args = ap.parse_args()
 
+    if args.show_error:
+        import nbformat
+        for name in STEPS.values():
+            path = os.path.join(ROOT, EXECUTED_DIR, name)
+            if os.path.exists(path):
+                print(f'== {path} (saved {datetime.fromtimestamp(os.path.getmtime(path)):%Y-%m-%d %H:%M}) ==')
+                print(describe_failure(nbformat.read(path, as_version=4)), '\n')
+        return
     steps = list(STEPS) if 'all' in args.steps else [s for s in STEPS if s in args.steps]   # always wrangler before regressions
     os.chdir(ROOT)
     cfg = read_config()

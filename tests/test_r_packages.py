@@ -51,6 +51,18 @@ def test_the_r_kernel_runs_the_given_r_whatever_is_registered():
     assert set(km.kernel_spec_manager.find_kernel_specs()) == {'ir'}      # only this spec: a machine-wide 'ir' kernel is never used
 
 
+def test_a_failure_report_leads_with_the_error_message_not_the_call_stack():
+    import nbformat
+    cell = nbformat.v4.new_code_cell('fit_all()')
+    cell.outputs = [nbformat.v4.new_output('stream', name='stdout', text='SUP sensitivity: hospital 7 only: 812 rows\n'),
+                    nbformat.v4.new_output('error', ename='ERROR', evalue='glmer fitted 800 of 812 rows', traceback=['\x1b[31m1. f()\x1b[0m'] + ['. long R call stack'] * 400)]
+    nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_markdown_cell('# x'), nbformat.v4.new_code_cell('ok'), cell])
+    rep = rp.describe_failure(nb)
+    assert rep.startswith('failing cell 2: fit_all()') and 'hospital 7 only' in rep and 'ERROR: glmer fitted 800 of 812 rows' in rep
+    assert rep.index('glmer fitted') < rep.index('long R call stack') and len(rep) < 4000 and '\x1b' not in rep
+    assert rp.describe_failure(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell('ok')])) == 'no cell with an error output was found'
+
+
 def test_the_r_check_reports_which_r_and_names_a_package_that_does_not_load():
     if shutil.which('Rscript') is None:
         print('  (no Rscript on PATH: R check skipped)'); return
