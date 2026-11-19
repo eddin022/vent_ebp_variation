@@ -234,7 +234,22 @@ check(grepl("boom", err_of(rs$run_sensitivities(list(list(label = "fails", data 
 rs$fail <- FALSE
 quiet(rs$run_sensitivities(list(list(label = "SUP sensitivity: hospital H1 only", data = mkd("H1"), re = "prov_npi_shifted", drop_single_level = TRUE)), c("age", "hospital_id"), "y"))
 check(identical(rs$last_vars, "age") && grepl("not adjusted for: hospital_id", rs$model_summaries[[1]]$model_name), "drop_single_level: hospital_id dropped and named in the label")
-check(grepl("drop_single_level = TRUE", cell_with("SUP_HOSPITAL_MIN_ATTENDINGS <- 20"), fixed = TRUE), "the per-hospital SUP fits are the defs that may drop a one-level covariate")
+check(grepl("drop_single_level = TRUE", cell_with("SUP_HOSPITAL_MIN_ATTENDINGS "), fixed = TRUE), "the per-hospital SUP fits are the defs that may drop a one-level covariate")
+# report_failure (Casey 11/19, the per-hospital SUP fits only): a failed fit is LISTED and the loop goes on; without the flag it still stops
+rs$fail <- TRUE; rs$model_summaries <- list(); rs$sensitivity_failures <- data.frame(model = character(), error = character())
+quiet(rs$run_sensitivities(list(list(label = "SUP sensitivity: hospital H1 only", data = mkd("H1"), re = "prov_npi_shifted", drop_single_level = TRUE, report_failure = TRUE)), c("age", "hospital_id"), "y"))
+check(nrow(rs$sensitivity_failures) == 1 && grepl("hospital H1 only", rs$sensitivity_failures$model) && rs$sensitivity_failures$error == "boom" && length(rs$model_summaries) == 0,
+      "report_failure: a failed per-hospital fit is listed in sensitivity_failures, not in the summaries, and does not stop")
+check(grepl("boom", err_of(rs$run_sensitivities(list(list(label = "fails", data = mkd(), re = "prov_npi_shifted")), c("age", "hospital_id"), "y"))), "without report_failure a failed fit still stops")
+rs$fail <- FALSE
+quiet(rs$run_sensitivities(list(list(label = "SUP sensitivity: hospital H2 only", data = mkd("H2"), re = "prov_npi_shifted", drop_single_level = TRUE, report_failure = TRUE)), c("age", "hospital_id"), "y"))
+check(length(rs$model_summaries) == 1 && nrow(rs$sensitivity_failures) == 1, "report_failure: a fit that works is summarized as usual")
+sup_cell <- cell_with("SUP_HOSPITAL_MIN_EACH_OUTCOME  <- 10")
+check(grepl(".hosp_n$dosed >= SUP_HOSPITAL_MIN_EACH_OUTCOME & .hosp_n$undosed >= SUP_HOSPITAL_MIN_EACH_OUTCOME", sup_cell, fixed = TRUE) &&
+      grepl("report_failure = TRUE", sup_cell, fixed = TRUE) && grepl("sup_by_hospital_fit_failures.csv", sup_cell, fixed = TRUE),
+      "per-hospital SUP fits need >= 10 dosed and >= 10 undosed rows; failures go to sup_by_hospital_fit_failures.csv")
+check(sum(vapply(cells, function(c) c$type == "code" && !grepl("run_sensitivities <- function(", c$src, fixed = TRUE) && grepl("report_failure = TRUE", c$src, fixed = TRUE), logical(1))) == 1,
+      "report_failure is used by the per-hospital SUP defs only")
 src_all2 <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
 check(!grepl("row skipped", src_all2, fixed = TRUE) && !grepl("FAILED, skipped", src_all2, fixed = TRUE), "no skip-and-continue paths left in the regression notebook")
 
