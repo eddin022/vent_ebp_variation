@@ -114,11 +114,13 @@ def r_kernel_manager(r_exe):
 
 def check_r_kernel(r_exe, timeout=120):
     """Start the R kernel once and run one line, so a kernel that cannot start fails here and not after the wrangler's hours."""
+    import nbformat
+    from nbclient import NotebookClient
+    from jupyter_core.utils import run_sync
+    nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("cat(R.version.string)")])
+    client = NotebookClient(nb, kernel_name='ir', timeout=timeout, startup_timeout=timeout)
+    client.km = km = r_kernel_manager(r_exe)   # assigned after construction, so nbclient owns it and shuts the kernel down (passing km= would not)
     try:
-        import nbformat
-        from nbclient import NotebookClient
-        nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("cat(R.version.string)")])
-        client = NotebookClient(nb, kernel_name='ir', timeout=timeout, startup_timeout=timeout, km=r_kernel_manager(r_exe))
         if sys.platform == 'win32':
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         client.execute()
@@ -127,6 +129,9 @@ def check_r_kernel(r_exe, timeout=120):
             return [f'the R kernel ({r_exe}) started but did not run R code: {text[-300:]!r}']
     except Exception as e:
         return [f'the R kernel ({r_exe}) did not start: {type(e).__name__}: {str(e)[-500:]}']
+    finally:
+        if km.has_kernel:   # a kernel left running holds the caller's output pipes open (tests/run_all.py then waits forever)
+            run_sync(km.shutdown_kernel)(now=True)
     return []
 
 

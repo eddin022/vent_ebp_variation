@@ -67,8 +67,15 @@ def test_the_r_kernel_starts_and_runs_r():
     r = rp.check_r(['IRkernel'])
     if r['problems']:
         print('  (IRkernel not installed in this R: kernel check skipped)'); return
-    assert rp.check_r_kernel(r['r_exe']) == []
-    assert rp.check_r_kernel('/no/such/R') and 'did not start' in rp.check_r_kernel('/no/such/R')[0]
+    import subprocess
+    # in a child process with captured output, as tests/run_all.py runs it: a kernel left running keeps the pipe open and this never returns
+    code = (f"import sys; sys.path.insert(0, {ROOT!r}); import run_pipeline as rp; "
+            f"assert rp.check_r_kernel({r['r_exe']!r}) == []; p = rp.check_r_kernel('/no/such/R'); assert p and 'did not start' in p[0]; print('ok')")
+    try:
+        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        raise AssertionError('check_r_kernel left the R kernel running (the output pipe never closed)')
+    assert out.returncode == 0 and 'ok' in out.stdout, out.stdout + out.stderr
 
 
 if __name__ == '__main__':
