@@ -5,16 +5,23 @@
     python run_pipeline.py --steps regressions
     python run_pipeline.py --run-tests        # unit tests first (hand-built cases, no patient data), stop if any fail
     python run_pipeline.py --check            # preflight only: config, tools, kernels, inputs; runs nothing
-    python run_pipeline.py --setup-r          # once: build / update the R conda environment from r_requirements.yaml, register it as `ir`
 
 Each notebook is executed top to bottom in the repository root (the notebooks read `config.json` from the working directory), exactly as
 "Run All" would. The source notebooks are never modified. The executed copies, with every cell's output, are written to
 `intermediate_outputs/executed_notebooks/` (gitignored): if a cell fails, the copy up to that cell is saved there too, so you can see the
 error in context. Those copies can contain patient-level printouts: keep them local, never send them.
 
-Python: `uv sync` (pyproject.toml). R: the conda environment in r_requirements.yaml (r_env.py). It is found from config.json `rscript_path`
-when that Rscript lies inside a conda environment, else by the yaml's name; every R process the pipeline starts (the R tests, the LAPS2 / ARDS
-.bat files, the `ir` kernel) runs in it with its DLL folders on PATH and only its own packages. `--setup-r` builds it and registers its R as `ir`.
+Python comes from `uv sync` (pyproject.toml); R from the conda environment in r_requirements.yaml, ACTIVATED in the shell first:
+
+    conda activate vent_ebp_r
+    uv run python run_pipeline.py --run-tests
+
+Activation puts that R and its DLLs on PATH for everything started from the shell (the R tests, the LAPS2 / ARDS .bat files, the `ir` kernel).
+Preflight loads every R package the code uses in that R and checks that the `ir` kernel runs the same R. One-time setup of the environment:
+
+    conda env create -f r_requirements.yaml
+    conda activate vent_ebp_r
+    uv run Rscript -e "IRkernel::installspec(name = 'ir', displayname = 'R')"      # uv run: IRkernel needs the jupyter command from the .venv
 """
 import argparse
 import asyncio
@@ -27,8 +34,6 @@ import sys
 import time
 from datetime import datetime
 
-import r_env
-
 ROOT = os.path.dirname(os.path.abspath(__file__))
 EXECUTED_DIR = os.path.join('intermediate_outputs', 'executed_notebooks')
 STEPS = {
@@ -36,6 +41,11 @@ STEPS = {
     'regressions': 'vent_ebp_regressions.ipynb',
 }
 UNIT_TESTS = 'tests/run_all.py'   # the one test list: every Python and R test file (no patient data)
+# every R package the pipeline loads (regression notebook, sourced .R files, R tests, LAPS2 / ARDS scripts); preflight loads each one
+R_PACKAGES = ['arm', 'arrow', 'broom', 'broom.mixed', 'collapse', 'data.table', 'DBI', 'dplyr', 'duckdb', 'forcats', 'fst', 'future', 'future.apply',
+              'ggplot2', 'gt', 'gtsummary', 'IRkernel', 'jsonlite', 'lme4', 'lubridate', 'mice', 'mitml', 'parallelly', 'patchwork', 'performance',
+              'pscl', 'readr', 'rlang', 'rvest', 'scales', 'tableone', 'tibble', 'tictoc', 'tidyr', 'tidyverse']
+R_ENV_NAME = 'vent_ebp_r'   # the name in r_requirements.yaml
 REQUIRED_CONFIG_KEYS = [('paths', 'clif'), ('paths', 'raw'), ('paths', 'db'), ('R_timezone',), ('hospital_id_map',), ('parallel',), ('data', 'file')]
 
 
@@ -54,7 +64,7 @@ def read_config():
 
 
 def preflight(cfg, steps):
-    """Return a list of problems; an empty list means everything the chosen steps need is in place."""
+    """Return (problems, r): an empty list means everything the chosen steps need is in place; r = check_r()'s result (which R, its Rscript)."""
     problems = []
     for key in REQUIRED_CONFIG_KEYS:
         node = cfg
@@ -66,18 +76,17 @@ def preflight(cfg, steps):
         import nbclient, nbformat  # noqa: F401
     except ImportError:
         problems.append('nbclient / nbformat are not installed (pip install nbclient nbformat)')
-    prefix, _rs, note = r_env.resolve(cfg)
-    if prefix is None:
-        problems.append(note)
+    r = check_r()
+    problems += r['problems']
     try:
         from jupyter_client.kernelspec import KernelSpecManager
         ksm = KernelSpecManager()
         if 'regressions' in steps:
+            register = "with the R environment active: uv run Rscript -e \"IRkernel::installspec(name = 'ir', displayname = 'R')\""
             if 'ir' not in ksm.find_kernel_specs():
-                problems.append("Jupyter kernel 'ir' not found (needed by vent_ebp_regressions.ipynb): run  uv run python run_pipeline.py --setup-r")
-            elif prefix is not None and not r_env.kernel_uses_prefix(ksm.get_kernel_spec('ir').argv[0], prefix):
-                problems.append(f"the Jupyter kernel 'ir' runs R at {ksm.get_kernel_spec('ir').argv[0]}, not the R environment {prefix}: "
-                                "run  uv run python run_pipeline.py --setup-r")
+                problems.append(f"Jupyter kernel 'ir' not found (needed by vent_ebp_regressions.ipynb): {register}")
+            elif r['r_home'] and not same_r(ksm.get_kernel_spec('ir').argv[0], r['r_home']):
+                problems.append(f"the Jupyter kernel 'ir' runs R at {ksm.get_kernel_spec('ir').argv[0]}, not the active R ({r['r_home']}): {register}")
     except ImportError:
         problems.append('jupyter_client is not installed (pip install ipykernel)')
     if 'wrangler' in steps:
@@ -93,19 +102,61 @@ def preflight(cfg, steps):
     for name in steps:
         if not os.path.exists(os.path.join(ROOT, STEPS[name])):
             problems.append(f'{STEPS[name]} not found')
-    return problems
+    return problems, r
 
 
-def run_unit_tests(r_environ):
-    """Every Python and R test through tests/run_all.py (the same list the project tests with); the R tests run in the R environment."""
+def _norm(p):
+    return os.path.normcase(os.path.normpath(p)).replace('\\', '/').lower()
+
+
+def same_r(kernel_r, r_home):
+    """True when the kernel's R executable lies inside this R installation."""
+    return bool(kernel_r) and _norm(kernel_r).startswith(_norm(r_home).rstrip('/') + '/')
+
+
+R_CHECK = ("pk <- c(%s); "
+           "err <- vapply(pk, function(p) tryCatch({ loadNamespace(p); '' }, error = function(e) gsub('[\\r\\n]+', ' ', conditionMessage(e))), character(1)); "
+           "cat('R_HOME=', R.home(), '\\n', sep = ''); "
+           "cat('RSCRIPT=', file.path(R.home('bin'), if (.Platform$OS.type == 'windows') 'Rscript.exe' else 'Rscript'), '\\n', sep = ''); "
+           "ver <- function(p) if (p %%in%% pk && !nzchar(err[[p]])) paste0('; ', p, ' ', packageVersion(p)) else ''; "
+           "cat('VERSION=', R.version.string, ver('lme4'), ver('mice'), ver('mitml'), '\\n', sep = ''); "
+           "for (p in pk[nzchar(err)]) cat('FAIL=', p, ': ', err[[p]], '\\n', sep = '')")
+
+
+def check_r(packages=R_PACKAGES):
+    """Load every R package in the R on PATH (the activated conda environment). Returns r_home, rscript, version and a list of problems."""
+    out = dict(r_home=None, rscript=None, version=None, problems=[])
+    activate = f'activate the R environment first: conda activate {R_ENV_NAME}  (one-time setup: see the top of run_pipeline.py)'
+    rscript = shutil.which('Rscript')
+    if rscript is None:
+        out['problems'].append(f'Rscript not found on PATH: {activate}')
+        return out
+    r = subprocess.run([rscript, '-e', R_CHECK % ', '.join(f"'{p}'" for p in packages)], capture_output=True, text=True)
+    lines = dict((l.split('=', 1)[0], l.split('=', 1)[1]) for l in r.stdout.splitlines() if '=' in l and l.split('=', 1)[0] in ('R_HOME', 'RSCRIPT', 'VERSION'))
+    if r.returncode != 0 or 'R_HOME' not in lines:
+        out['problems'].append(f'R at {rscript} did not start (exit code {r.returncode}): {activate}. {(r.stderr or r.stdout).strip()[-400:]}')
+        return out
+    out.update(r_home=lines['R_HOME'], rscript=lines.get('RSCRIPT'), version=lines.get('VERSION'))
+    fails = [l[5:] for l in r.stdout.splitlines() if l.startswith('FAIL=')]
+    if fails:
+        out['problems'].append(f"R packages that do not load in {lines['R_HOME']} (install them from conda-forge into the environment, never from CRAN):\n      "
+                               + '\n      '.join(fails))
+    env = os.environ.get('CONDA_DEFAULT_ENV')
+    if env and env != R_ENV_NAME:
+        print(f"note: the active conda environment is '{env}', not '{R_ENV_NAME}' from r_requirements.yaml", flush=True)
+    return out
+
+
+def run_unit_tests():
+    """Every Python and R test through tests/run_all.py (the same list the project tests with), in the shell's environment (R from the activated conda env)."""
     print('== unit tests ==', flush=True)
-    result = subprocess.run([sys.executable, UNIT_TESTS], cwd=ROOT, env=r_environ)
+    result = subprocess.run([sys.executable, UNIT_TESTS], cwd=ROOT)
     if result.returncode != 0:
         sys.exit(f'{UNIT_TESTS} failed: fix this before running on real data.')
     print('unit tests passed\n', flush=True)
 
 
-def execute_notebook(name, timeout, r_environ=None):
+def execute_notebook(name, timeout):
     """Execute one notebook in place of Run All and save the executed copy. Returns the elapsed seconds; exits on a cell error."""
     import nbformat
     from nbclient import NotebookClient
@@ -142,8 +193,7 @@ def execute_notebook(name, timeout, r_environ=None):
     try:
         if sys.platform == 'win32':
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())   # required by the zmq kernel client on Windows
-        # the R kernel starts in the R environment (DLL folders on PATH, only its own packages); the Python kernel keeps this process's environment
-        client.execute(**({'env': r_environ} if kernel == 'ir' and r_environ else {}))
+        client.execute()
     except CellExecutionError as e:
         nbformat.write(nb, out)
         print(f'\n!! {name} failed after {fmt(time.time() - started)} at code cell {done["n"]}/{total}.', flush=True)
@@ -162,36 +212,30 @@ def main():
                     help="which notebooks to run, in pipeline order (default: all = wrangler, then regressions)")
     ap.add_argument('--run-tests', action='store_true', help='run every Python and R test (tests/run_all.py) first; stop if any fail')
     ap.add_argument('--check', action='store_true', help='preflight checks only; run nothing')
-    ap.add_argument('--setup-r', action='store_true', help='create or update the R conda environment from r_requirements.yaml, check its packages, register it as the ir kernel; then stop')
     ap.add_argument('--timeout', type=int, default=-1, help='per-cell timeout in seconds (default: none; the MICE and glmer cells take a long time)')
     args = ap.parse_args()
 
     steps = list(STEPS) if 'all' in args.steps else [s for s in STEPS if s in args.steps]   # always wrangler before regressions
     os.chdir(ROOT)
-    if args.setup_r:
-        r_env.setup(read_config() if os.path.exists(os.path.join(ROOT, 'config.json')) else {})
-        return
     cfg = read_config()
-    problems = preflight(cfg, steps)
+    problems, r = preflight(cfg, steps)
     if problems:
         print('Preflight problems:')
         for p in problems:
             print('  -', p)
         sys.exit(1)
-    prefix, rscript, note = r_env.resolve(cfg)
-    print(f'Preflight OK ({", ".join(steps)}). {note}', flush=True)
+    print(f'Preflight OK ({", ".join(steps)}). R: {r["version"]} at {r["r_home"]}', flush=True)
     if args.check:
         return
-    r_environ = r_env.activate(prefix)
-    os.environ['RSCRIPT'] = r_environ.get('RSCRIPT', rscript)   # the wrangler's LAPS2 / ARDS .bat files read RSCRIPT (and add the DLL folders themselves)
+    os.environ['RSCRIPT'] = r['rscript']   # the LAPS2 / ARDS .bat files use this R (the wrangler keeps it over config.json rscript_path)
 
     if args.run_tests:
-        run_unit_tests(r_environ)
+        run_unit_tests()
     t0 = time.time()
     print(f'Started {datetime.now():%Y-%m-%d %H:%M}\n', flush=True)
     timings = {}
     for name in steps:
-        timings[name] = execute_notebook(STEPS[name], None if args.timeout < 0 else args.timeout, r_environ)
+        timings[name] = execute_notebook(STEPS[name], None if args.timeout < 0 else args.timeout)
         if name == 'wrangler':
             data_file = os.path.join(ROOT, cfg['data']['file'])
             if not os.path.exists(data_file):

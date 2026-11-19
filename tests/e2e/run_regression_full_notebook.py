@@ -28,11 +28,12 @@ file.copy("{fp(os.path.join(REPO, 'pool_variance_ci.R'))}", file.path(tempdir(),
 setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
 config <- list(data = list(file = "{fp(PARQUET)}"), parallel = list(omp_num_threads = 1, mkl_num_threads = 1, openblas_num_threads = 1, veclib_maximum_threads = 1, numexpr_num_threads = 1))
 Ops.stubplot <- function(e1, e2) e1                      # stand-in for patchwork's plot arithmetic
+.ggsave_real <- ggplot2::ggsave                          # the plot checks below save with the real ggsave (with or without patchwork)
 ''']
 if not have_patchwork:
     R.append('''.stub <- function(...) structure(list(), class = "stubplot")
 plot_annotation <- .stub
-.ggsave_real <- ggplot2::ggsave; ggsave <- function(filename, plot = NULL, ...) if (inherits(plot, "stubplot")) invisible(NULL) else .ggsave_real(filename, plot = plot, ...)
+ggsave <- function(filename, plot = NULL, ...) if (inherits(plot, "stubplot")) invisible(NULL) else .ggsave_real(filename, plot = plot, ...)
 ''')
 n_run = 0; REAL_PLOT_FUNS = []
 for i, s in code:

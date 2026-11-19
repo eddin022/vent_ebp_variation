@@ -4,7 +4,7 @@ test_exports.py and the parquet contract in test_regression_helpers.R have outpu
 Versions are printed first (Nick's review could not run the SBT test on his machine: DuckDB / pandas version mismatch)."""
 import os, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '..'))
-PY_TESTS = ['test_prone_day.py', 'test_prone_phase1.py', 'test_prone_shifts.py', 'test_prone_audit.py', 'test_sbt_shifts.py', 'test_sup_shifts.py', 'test_data_rules.py', 'test_r_env.py', 'test_invariants.py',
+PY_TESTS = ['test_prone_day.py', 'test_prone_phase1.py', 'test_prone_shifts.py', 'test_prone_audit.py', 'test_sbt_shifts.py', 'test_sup_shifts.py', 'test_data_rules.py', 'test_r_packages.py', 'test_invariants.py',
             'test_oracle_shift_rows.py', 'test_oracle_sbt.py', 'test_oracle_time0.py', 'test_oracle_glucose.py', 'test_shift_table.py', 'test_covariates_anchor.py', 'test_glucose_view.py', 'test_waterfall_ffill.py', 'test_docs_consistency.py', 'test_exports.py', 'test_nick_outputs.py',
             'test_decision_coverage.py']
 R_TESTS = ['test_regression_helpers.R', 'test_pool_variance_ci.R']
