@@ -44,12 +44,11 @@ def test_the_yaml_environment_name_matches_the_pipeline():
     assert re.search(r'^name:\s*(\S+)', txt, re.M).group(1) == rp.R_ENV_NAME
 
 
-def test_the_kernel_check_compares_folders_not_text():
-    home = 'C:\\Users\\me\\miniconda3\\envs\\vent_ebp_r\\Lib\\R'
-    assert rp.same_r('C:/Users/me/miniconda3/envs/vent_ebp_r/Lib/R/bin/x64/R', home)
-    assert rp.same_r('c:\\users\\me\\MINICONDA3\\envs\\vent_ebp_r\\lib\\R\\bin\\x64\\R.exe', home)
-    assert not rp.same_r('C:/Users/me/miniconda3/envs/myR_new/Lib/R/bin/x64/R', home)
-    assert not rp.same_r('C:/Program Files/R/R-4.4.1/bin/x64/R', home) and not rp.same_r('', home)
+def test_the_r_kernel_runs_the_given_r_whatever_is_registered():
+    km = rp.r_kernel_manager('C:/envs/vent_ebp_r/Lib/R/bin/x64/R.exe')
+    assert km.kernel_name == 'ir' and km.kernel_spec.argv[0] == 'C:/envs/vent_ebp_r/Lib/R/bin/x64/R.exe'
+    assert km.kernel_spec.argv[-1] == '{connection_file}' and 'IRkernel::main()' in km.kernel_spec.argv
+    assert set(km.kernel_spec_manager.find_kernel_specs()) == {'ir'}      # only this spec: a machine-wide 'ir' kernel is never used
 
 
 def test_the_r_check_reports_which_r_and_names_a_package_that_does_not_load():
@@ -57,8 +56,19 @@ def test_the_r_check_reports_which_r_and_names_a_package_that_does_not_load():
         print('  (no Rscript on PATH: R check skipped)'); return
     r = rp.check_r(['stats', 'jsonlite', 'notapkg'])
     assert r['r_home'] and r['rscript'] and os.path.basename(r['rscript']).lower().startswith('rscript')
+    assert r['r_exe'] and os.path.exists(r['r_exe'])
     assert len(r['problems']) == 1 and 'notapkg' in r['problems'][0] and 'jsonlite' not in r['problems'][0]
     assert rp.check_r(['stats'])['problems'] == []
+
+
+def test_the_r_kernel_starts_and_runs_r():
+    if shutil.which('Rscript') is None:
+        print('  (no Rscript on PATH: kernel check skipped)'); return
+    r = rp.check_r(['IRkernel'])
+    if r['problems']:
+        print('  (IRkernel not installed in this R: kernel check skipped)'); return
+    assert rp.check_r_kernel(r['r_exe']) == []
+    assert rp.check_r_kernel('/no/such/R') and 'did not start' in rp.check_r_kernel('/no/such/R')[0]
 
 
 if __name__ == '__main__':

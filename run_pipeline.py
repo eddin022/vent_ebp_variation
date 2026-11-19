@@ -16,12 +16,11 @@ Python comes from `uv sync` (pyproject.toml); R from the conda environment in r_
     conda activate vent_ebp_r
     uv run python run_pipeline.py --run-tests
 
-Activation puts that R and its DLLs on PATH for everything started from the shell (the R tests, the LAPS2 / ARDS .bat files, the `ir` kernel).
-Preflight loads every R package the code uses in that R and checks that the `ir` kernel runs the same R. One-time setup of the environment:
+Activation puts that R and its DLLs on PATH for everything started from the shell (the R tests, the LAPS2 / ARDS .bat files, the R kernel).
+The regression notebook's R kernel is started from that same R by this script (no `IRkernel::installspec` needed; any `ir` kernel registered
+elsewhere on the machine is ignored). Preflight loads every R package the code uses and starts the R kernel once. One-time setup:
 
     conda env create -f r_requirements.yaml
-    conda activate vent_ebp_r
-    uv run Rscript -e "IRkernel::installspec(name = 'ir', displayname = 'R')"      # uv run: IRkernel needs the jupyter command from the .venv
 """
 import argparse
 import asyncio
@@ -78,17 +77,8 @@ def preflight(cfg, steps):
         problems.append('nbclient / nbformat are not installed (pip install nbclient nbformat)')
     r = check_r()
     problems += r['problems']
-    try:
-        from jupyter_client.kernelspec import KernelSpecManager
-        ksm = KernelSpecManager()
-        if 'regressions' in steps:
-            register = "with the R environment active: uv run Rscript -e \"IRkernel::installspec(name = 'ir', displayname = 'R')\""
-            if 'ir' not in ksm.find_kernel_specs():
-                problems.append(f"Jupyter kernel 'ir' not found (needed by vent_ebp_regressions.ipynb): {register}")
-            elif r['r_home'] and not same_r(ksm.get_kernel_spec('ir').argv[0], r['r_home']):
-                problems.append(f"the Jupyter kernel 'ir' runs R at {ksm.get_kernel_spec('ir').argv[0]}, not the active R ({r['r_home']}): {register}")
-    except ImportError:
-        problems.append('jupyter_client is not installed (pip install ipykernel)')
+    if 'regressions' in steps and not r['problems']:
+        problems += check_r_kernel(r['r_exe'])
     if 'wrangler' in steps:
         for sub in ('clif', 'db'):
             if not os.path.isdir(cfg.get('paths', {}).get(sub, '')):
@@ -105,19 +95,46 @@ def preflight(cfg, steps):
     return problems, r
 
 
-def _norm(p):
-    return os.path.normcase(os.path.normpath(p)).replace('\\', '/').lower()
+def r_kernel_spec(r_exe):
+    """The IRkernel launch command for this R (what IRkernel::installspec would write into kernel.json)."""
+    return {'argv': [r_exe, '--slave', '-e', 'IRkernel::main()', '--args', '{connection_file}'], 'display_name': 'R', 'language': 'R'}
 
 
-def same_r(kernel_r, r_home):
-    """True when the kernel's R executable lies inside this R installation."""
-    return bool(kernel_r) and _norm(kernel_r).startswith(_norm(r_home).rstrip('/') + '/')
+def r_kernel_manager(r_exe):
+    """A kernel manager for the notebook's 'ir' kernel that runs this R, whatever 'ir' kernels are registered on the machine."""
+    import tempfile
+    from jupyter_client.kernelspec import KernelSpecManager
+    from jupyter_client.manager import AsyncKernelManager
+    kernels = tempfile.mkdtemp(prefix='vent_ebp_kernels_')
+    os.makedirs(os.path.join(kernels, 'ir'))
+    with open(os.path.join(kernels, 'ir', 'kernel.json'), 'w') as f:
+        json.dump(r_kernel_spec(r_exe), f)
+    return AsyncKernelManager(kernel_name='ir', kernel_spec_manager=KernelSpecManager(kernel_dirs=[kernels], ensure_native_kernel=False))
+
+
+def check_r_kernel(r_exe, timeout=120):
+    """Start the R kernel once and run one line, so a kernel that cannot start fails here and not after the wrangler's hours."""
+    try:
+        import nbformat
+        from nbclient import NotebookClient
+        nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("cat(R.version.string)")])
+        client = NotebookClient(nb, kernel_name='ir', timeout=timeout, startup_timeout=timeout, km=r_kernel_manager(r_exe))
+        if sys.platform == 'win32':
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        client.execute()
+        text = ''.join(o.get('text', '') for o in nb.cells[0].outputs)
+        if 'R version' not in text:
+            return [f'the R kernel ({r_exe}) started but did not run R code: {text[-300:]!r}']
+    except Exception as e:
+        return [f'the R kernel ({r_exe}) did not start: {type(e).__name__}: {str(e)[-500:]}']
+    return []
 
 
 R_CHECK = ("pk <- c(%s); "
            "err <- vapply(pk, function(p) tryCatch({ loadNamespace(p); '' }, error = function(e) gsub('[\\r\\n]+', ' ', conditionMessage(e))), character(1)); "
            "cat('R_HOME=', R.home(), '\\n', sep = ''); "
            "cat('RSCRIPT=', file.path(R.home('bin'), if (.Platform$OS.type == 'windows') 'Rscript.exe' else 'Rscript'), '\\n', sep = ''); "
+           "cat('R_EXE=', file.path(R.home('bin'), if (.Platform$OS.type == 'windows') 'R.exe' else 'R'), '\\n', sep = ''); "
            "ver <- function(p) if (p %%in%% pk && !nzchar(err[[p]])) paste0('; ', p, ' ', packageVersion(p)) else ''; "
            "cat('VERSION=', R.version.string, ver('lme4'), ver('mice'), ver('mitml'), '\\n', sep = ''); "
            "for (p in pk[nzchar(err)]) cat('FAIL=', p, ': ', err[[p]], '\\n', sep = '')")
@@ -125,18 +142,18 @@ R_CHECK = ("pk <- c(%s); "
 
 def check_r(packages=R_PACKAGES):
     """Load every R package in the R on PATH (the activated conda environment). Returns r_home, rscript, version and a list of problems."""
-    out = dict(r_home=None, rscript=None, version=None, problems=[])
+    out = dict(r_home=None, rscript=None, r_exe=None, version=None, problems=[])
     activate = f'activate the R environment first: conda activate {R_ENV_NAME}  (one-time setup: see the top of run_pipeline.py)'
     rscript = shutil.which('Rscript')
     if rscript is None:
         out['problems'].append(f'Rscript not found on PATH: {activate}')
         return out
     r = subprocess.run([rscript, '-e', R_CHECK % ', '.join(f"'{p}'" for p in packages)], capture_output=True, text=True)
-    lines = dict((l.split('=', 1)[0], l.split('=', 1)[1]) for l in r.stdout.splitlines() if '=' in l and l.split('=', 1)[0] in ('R_HOME', 'RSCRIPT', 'VERSION'))
+    lines = dict((l.split('=', 1)[0], l.split('=', 1)[1]) for l in r.stdout.splitlines() if '=' in l and l.split('=', 1)[0] in ('R_HOME', 'RSCRIPT', 'R_EXE', 'VERSION'))
     if r.returncode != 0 or 'R_HOME' not in lines:
         out['problems'].append(f'R at {rscript} did not start (exit code {r.returncode}): {activate}. {(r.stderr or r.stdout).strip()[-400:]}')
         return out
-    out.update(r_home=lines['R_HOME'], rscript=lines.get('RSCRIPT'), version=lines.get('VERSION'))
+    out.update(r_home=lines['R_HOME'], rscript=lines.get('RSCRIPT'), r_exe=lines.get('R_EXE'), version=lines.get('VERSION'))
     fails = [l[5:] for l in r.stdout.splitlines() if l.startswith('FAIL=')]
     if fails:
         out['problems'].append(f"R packages that do not load in {lines['R_HOME']} (install them from conda-forge into the environment, never from CRAN):\n      "
@@ -156,8 +173,9 @@ def run_unit_tests():
     print('unit tests passed\n', flush=True)
 
 
-def execute_notebook(name, timeout):
-    """Execute one notebook in place of Run All and save the executed copy. Returns the elapsed seconds; exits on a cell error."""
+def execute_notebook(name, timeout, r_exe=None):
+    """Execute one notebook in place of Run All and save the executed copy. Returns the elapsed seconds; exits on a cell error.
+    r_exe: the R that runs an R ('ir') notebook (the activated environment's)."""
     import nbformat
     from nbclient import NotebookClient
     from nbclient.exceptions import CellExecutionError
@@ -184,6 +202,10 @@ def execute_notebook(name, timeout):
         km = AsyncKernelManager(kernel_name='python3')
         km.kernel_cmd = [sys.executable, '-m', 'ipykernel_launcher', '-f', '{connection_file}']
         client.km = km
+    elif kernel == 'ir':
+        if not r_exe:
+            sys.exit(f'{name} needs R: activate the R environment (conda activate {R_ENV_NAME}) and rerun.')
+        client.km = r_kernel_manager(r_exe)
     client.on_cell_start = on_start
     client.on_cell_executed = on_done
 
@@ -235,7 +257,7 @@ def main():
     print(f'Started {datetime.now():%Y-%m-%d %H:%M}\n', flush=True)
     timings = {}
     for name in steps:
-        timings[name] = execute_notebook(STEPS[name], None if args.timeout < 0 else args.timeout)
+        timings[name] = execute_notebook(STEPS[name], None if args.timeout < 0 else args.timeout, r_exe=r['r_exe'])
         if name == 'wrangler':
             data_file = os.path.join(ROOT, cfg['data']['file'])
             if not os.path.exists(data_file):
