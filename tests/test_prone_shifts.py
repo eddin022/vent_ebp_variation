@@ -1,6 +1,6 @@
 """Ground truth for prone_shift.py and shift_logic.py (plans/261110_plan.md section 4A, Phases 2 and 4). Expected values are worked out by hand.
 Run: python tests/test_prone_shifts.py (or pytest tests/).
-Decision IDs covered: D1, D2, D3, N3, N4, N5, N6, N7, N8, N9, Q3, Q4, Q5, Q6, Q7, Q8, Q25, Q26, M7 (the hold cap expires a stale prone record)."""
+Decision IDs covered (11/24: Nick's proned-before-the-gas count, the criteria-met-owner sensitivity, variant covariates): D1, D2, D3, N3, N4, N5, N6, N7, N8, N9, Q3, Q4, Q5, Q6, Q7, Q8, Q25, Q26, M7 (the hold cap expires a stale prone record)."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
@@ -436,6 +436,55 @@ def test_a_row_credited_to_an_attending_outside_the_base_rule_is_dropped_and_cou
     kept, c = ps.filter_valid_attendings(tbl, {'P'})
     assert kept['hospitalizations_joined_id'].tolist() == ['A', 'E']
     assert c == dict(rows_before=5, time0_dropped_credited_attending_not_valid=1, time0_dropped_attending_missing=1, shift_dropped_attending_not_valid_or_missing=1)
+
+# ------------------------------------------------------------------ Nick 11/24: proned before the criteria-met gas, the criteria-met-owner sensitivity, variant covariates
+def test_time0_proned_before_the_criteria_met_gas_is_flagged_with_its_owner():
+    r = t0([(at(3), 'prone'), (at(8), 'not_prone')], mapping=lambda i: 'B' if i < 10 else 'A').iloc[0]      # proned at 3 h by B, criteria met at 40 h
+    assert r['prone_proned_before_criteria'] and r['first_prone_start'] == at(3) and r['provider'] == 'B' and r['prone_credited_to_other'] and not r['prone_carried_prone']
+    r = t0([(at(3), 'prone'), (at(8), 'not_prone')]).iloc[0]                                                  # proned before the gas by A1 itself
+    assert r['prone_proned_before_criteria'] and r['provider'] == 'A' and not r['prone_credited_to_other']
+    r = t0([(at(50), 'prone'), (at(55), 'not_prone')], mapping=lambda i: 'A' if i < 48 else 'B').iloc[0]   # proned after the gas, by B
+    assert not r['prone_proned_before_criteria'] and r['prone_credited_to_other'] and r['first_prone_start'] == at(50)
+    r = t0().iloc[0]                                                                                          # never proned
+    assert not r['prone_proned_before_criteria'] and pd.isna(r['first_prone_start'])
+
+def test_time0_arrived_or_carried_prone_counts_as_proned_before_the_gas_and_stays_with_a1():
+    r = t0([(at(2), 'prone'), (at(8), 'not_prone')], mapping=lambda i: 'B' if i < 10 else 'A', pre=False).iloc[0]
+    assert r['prone_arrived_prone'] and r['prone_proned_before_criteria'] and r['provider'] == 'A'
+    r = t0([(at(-10), 'not_prone'), (at(-5), 'prone'), (at(10), 'not_prone')], mapping=lambda i: 'B' if i < 10 else 'A').iloc[0]
+    assert r['prone_carried_prone'] and r['prone_proned_before_criteria'] and r['first_prone_start'] == at(-5) and r['provider'] == 'A'
+
+def test_criteria_met_owner_columns_keep_a_time0_row_when_either_owner_passes_the_base_rule():
+    def r(h, phase, prov, a1, credit=True):
+        return dict(hospitalizations_joined_id=h, prone_phase=phase, prone_provider=prov, attending_a1=a1, prone_opportunity=True, prone_credit=credit,
+                    prone_opportunity_t48=True, prone_credit_t48=credit)
+    tbl = pd.DataFrame([r('A', 'time0', 'P', 'P'), r('B', 'time0', 'Z', 'P'), r('C', 'time0', 'P', 'Z'), r('D', 'time0', 'Z', 'Z'),
+                        r('E', 'shift', 'P', None, False), r('F', 'shift', 'Z', None)])
+    kept, c = ps.filter_valid_attendings(tbl, {'P'}, primary_flag_cols=['prone_opportunity', 'prone_credit', 'prone_opportunity_t48', 'prone_credit_t48'])
+    k = kept.set_index('hospitalizations_joined_id')
+    assert list(k.index) == ['A', 'B', 'C', 'E']
+    # B: valid only under A1 -> out of every primary sample, in the criteria-met-owner sample with its credit (Casey 11/24: credit unchanged)
+    assert not k.loc['B', 'prone_opportunity'] and not k.loc['B', 'prone_credit'] and not k.loc['B', 'prone_opportunity_t48']
+    assert k.loc['B', 'prone_opportunity_a1'] and k.loc['B', 'prone_credit_a1'] and k.loc['B', 'prone_provider_a1'] == 'P'
+    # C: primary only (A1 fails the rule)
+    assert k.loc['C', 'prone_opportunity'] and not k.loc['C', 'prone_opportunity_a1'] and not k.loc['C', 'prone_credit_a1']
+    # A: both, owned by A1 in the sensitivity; E: a shift row carries its primary values
+    assert k.loc['A', 'prone_opportunity_a1'] and k.loc['A', 'prone_provider_a1'] == 'P'
+    assert k.loc['E', 'prone_opportunity_a1'] and not k.loc['E', 'prone_credit_a1'] and k.loc['E', 'prone_provider_a1'] == 'P'
+    assert c['time0_dropped_credited_attending_not_valid'] == 2 and c['time0_rows_a1_owner_sample'] == 2
+    assert c['time0_rows_valid_only_under_a1_owner'] == 1 and c['time0_rows_valid_only_under_primary_owner'] == 1
+
+def test_variant_covariates_are_measured_at_the_variant_rows_own_anchor():
+    T = pd.Timestamp
+    prim = pd.DataFrame([dict(hospitalizations_joined_id='A', prone_phase='time0', shift_start=T('2020-03-03 07:00'), first_gas_dttm=T('2020-03-03 09:00'), prone_ph=7.10),
+                         dict(hospitalizations_joined_id='A', prone_phase='shift', shift_start=T('2020-03-05 07:00'), first_gas_dttm=T('2020-03-05 07:00'), prone_ph=7.20),
+                         dict(hospitalizations_joined_id='A', prone_phase='shift', shift_start=T('2020-03-06 07:00'), first_gas_dttm=T('2020-03-06 07:00'), prone_ph=7.30)])
+    var = pd.DataFrame([dict(hospitalizations_joined_id='A', shift_start=T('2020-03-05 07:00'), first_gas_dttm=T('2020-03-05 15:00'), prone_ph=7.25)])
+    out, differs = ps.variant_covariate_columns(prim, var, 't48', ['prone_ph'])
+    assert out['prone_ph_t48'].tolist() == [7.10, 7.25, 7.30] and differs == 1          # Time 0 and the row without a variant carry the primary value
+    var2 = var.assign(prone_ph=np.nan)
+    out2, _ = ps.variant_covariate_columns(prim, var2, 't48', ['prone_ph'])
+    assert pd.isna(out2.loc[1, 'prone_ph_t48'])                                             # a variant row's missing value stays missing (imputed with its own sample)
 
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]

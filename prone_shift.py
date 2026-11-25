@@ -68,7 +68,7 @@ def build_prone_episodes_v2(pos, merge_gap_hours=1.0, hold_cap_hours=24.0):
 # ----------------------------------------------------------------------------------------------------------------
 TIME0_ROW_COLUMNS = [HOSP, 'date', 'shift_start', 'provider', 'attending_a1', 'prone_credited_to_other', 'prone_phase', 'prone_entry_path',
                      'prone_opportunity', 'prone_credit', 'prone_arrived_prone', 'prone_hours_since_intubation', 'first_gas_dttm',
-                     'criteria_met_dttm', 'time0_window_end', 'time1_start']
+                     'criteria_met_dttm', 'time0_window_end', 'time1_start', 'first_prone_start', 'prone_carried_prone', 'prone_proned_before_criteria']
 
 
 def _provider_lookup(provider_by_hour):
@@ -84,7 +84,9 @@ def time0_rows(gate, intubation, episodes, provider_by_hour, start_hour=None):
       proned in the window = an episode overlaps [intubation, time0_window_end] (a patient already prone at intubation counts).
       credit attending = A1 if nobody proned, if the patient was already prone at intubation, if the first episode is an 'arrived prone' one
       (Q3), if the first prone start is by A1, or if the provider at the first start is unknown; otherwise the provider at the hour of the first
-      prone start (a different attending), who then owns the row and the credit and A1 is not dinged (N7)."""
+      prone start (a different attending), who then owns the row and the credit and A1 is not dinged (N7).
+      first_prone_start = start of that first episode (NaT when not proned); prone_carried_prone = the episode started before intubation;
+      prone_proned_before_criteria = credited AND the first episode started before the criteria-met gas (Nick 11/24 asked for the count)."""
     gt = gate[gate['prone_cohort_entry'].astype(bool)].merge(intubation[[HOSP, 'intubation_local']], on=HOSP, how='left')
     if gt.empty:
         return pd.DataFrame(columns=TIME0_ROW_COLUMNS)
@@ -94,15 +96,16 @@ def time0_rows(gate, intubation, episodes, provider_by_hour, start_hour=None):
     for r in gt.itertuples(index=False):
         hid, met, wend, intub = r.hospitalizations_joined_id, r.criteria_met_dttm, r.time0_window_end, r.intubation_local
         a1 = prov.get((hid, met.floor('h')), np.nan)
-        credit, who, arrived, other = False, a1, False, False
+        credit, who, arrived, other, carried, first_start = False, a1, False, False, False, pd.NaT
         e = eps.get(hid)
         if e is not None:
             hit = e[(e['episode_start'] <= wend) & (e['episode_end'] > intub)].sort_values('episode_start')
             if len(hit):
                 f = hit.iloc[0]
                 credit = True
+                first_start = f['episode_start']
                 arrived = bool(f['arrived_prone'])
-                carried = f['episode_start'] < intub
+                carried = bool(f['episode_start'] < intub)
                 if not arrived and not carried:
                     p = prov.get((hid, f['episode_start'].floor('h')), np.nan)
                     if pd.notna(p) and p != a1:
@@ -111,7 +114,9 @@ def time0_rows(gate, intubation, episodes, provider_by_hour, start_hour=None):
                         attending_a1=a1, prone_credited_to_other=other, prone_phase='time0', prone_entry_path=r.entry_path,
                         prone_opportunity=True, prone_credit=credit, prone_arrived_prone=arrived,
                         prone_hours_since_intubation=r.criteria_met_hours, first_gas_dttm=r.first_qualifying_gas_dttm,
-                        criteria_met_dttm=met, time0_window_end=wend, time1_start=next_shift_start(wend, start_hour)))
+                        criteria_met_dttm=met, time0_window_end=wend, time1_start=next_shift_start(wend, start_hour),
+                        first_prone_start=first_start, prone_carried_prone=carried,
+                        prone_proned_before_criteria=bool(credit and pd.notna(first_start) and first_start < met)))
     return pd.DataFrame(out)[TIME0_ROW_COLUMNS]
 
 
@@ -253,17 +258,57 @@ def variant_columns(primary, variant, suffix):
     return out.drop(columns=['_v_provider', '_v_first']), counts
 
 
+def variant_covariate_columns(primary, variant_cov, suffix, cols):
+    """Covariates of a state variant's shift rows measured at the VARIANT row's own anchor (its first in-state hour), as <col>_<suffix> on the primary rows (key HOSP +
+    shift_start, shift rows only). A row without a variant row (every Time 0 row, and shift rows the variant does not have) carries the primary value, so the variant
+    sample can always read <col>_<suffix>. A variant row whose covariate is missing stays missing (it is imputed with the variant's own sample).
+    Returns (primary with the columns, number of variant rows whose anchor differs from the primary's)."""
+    key = [HOSP, 'shift_start']
+    v = variant_cov[key + list(cols) + ['first_gas_dttm']].rename(columns={**{c: f'{c}_{suffix}' for c in cols}, 'first_gas_dttm': '_v_anchor'})
+    v = v.drop_duplicates(key)
+    v['_has_v'] = True
+    out = primary.merge(v, on=key, how='left')
+    has_v = out['_has_v'].fillna(False).astype(bool) & (out['prone_phase'] == 'shift')
+    for c in cols:
+        out[f'{c}_{suffix}'] = out[f'{c}_{suffix}'].where(has_v, out[c])
+    differs = int((has_v & (out['_v_anchor'] != out['first_gas_dttm'])).sum()) if 'first_gas_dttm' in out.columns else 0
+    return out.drop(columns=['_has_v', '_v_anchor']), differs
+
+
 # ----------------------------------------------------------------------------------------------------------------
 # Valid attendings (the base rule) applied to event-attributed rows
 # ----------------------------------------------------------------------------------------------------------------
-def filter_valid_attendings(prone_tbl, valid):
-    """Keep only prone rows whose attending (prone_provider) passes the base rule (`valid` = a set of attending ids); a Time 0 row credited to an attending outside it is
-    DROPPED and counted (Nick 11/11, Q26). Returns (kept rows, counts dict). A missing attending counts as not valid."""
-    ok = prone_tbl['prone_provider'].isin(valid)
+A1_OWNER_SUFFIX = 'a1'
+
+
+def filter_valid_attendings(prone_tbl, valid, primary_flag_cols=('prone_opportunity', 'prone_credit')):
+    """Keep the prone rows whose attending passes the base rule (`valid` = a set of attending ids). A missing attending counts as not valid. Returns (kept rows, counts).
+    Primary: a row needs its owner (prone_provider) to be valid; a Time 0 row owned by an attending outside the rule is out of the primary and counted (Nick 11/11, Q26).
+    Criteria-met-owner sensitivity (Nick 11/24): the attending at the criteria-met gas (attending_a1) always owns the Time 0 row and its credit, even when the patient was
+    proned before that gas (Casey 11/24, provisional). Its columns: prone_provider_a1, prone_opportunity_a1 (Time 0 rows: A1 is valid; shift rows: the primary value) and
+    prone_credit_a1 (= prone_credit). A Time 0 row is KEPT when either owner is valid; a row valid only under A1 has every primary flag column (primary_flag_cols) set False,
+    so it never enters a primary sample. When attending_a1 is absent (older tables) the sensitivity columns are not added."""
     t0 = prone_tbl['prone_phase'] == 'time0'
+    ok = prone_tbl['prone_provider'].isin(valid)
     missing = prone_tbl['prone_provider'].isna()
+    has_a1 = 'attending_a1' in prone_tbl.columns
+    ok_a1 = (prone_tbl['attending_a1'].isin(valid) & t0) if has_a1 else pd.Series(False, index=prone_tbl.index)
     counts = dict(rows_before=len(prone_tbl),
                   time0_dropped_credited_attending_not_valid=int((~ok & t0 & ~missing).sum()),
                   time0_dropped_attending_missing=int((missing & t0).sum()),
                   shift_dropped_attending_not_valid_or_missing=int((~ok & ~t0).sum()))
-    return prone_tbl[ok].copy(), counts
+    keep = ok | ok_a1
+    out = prone_tbl[keep].copy()
+    if has_a1:
+        okk, ok_a1k, t0k = ok[keep], ok_a1[keep], t0[keep]
+        out[f'prone_provider_{A1_OWNER_SUFFIX}'] = np.where(t0k, out['attending_a1'], out['prone_provider'])
+        out[f'prone_opportunity_{A1_OWNER_SUFFIX}'] = np.where(t0k, ok_a1k & out['prone_opportunity'].astype(bool), out['prone_opportunity'].astype(bool))
+        out[f'prone_credit_{A1_OWNER_SUFFIX}'] = out[f'prone_opportunity_{A1_OWNER_SUFFIX}'] & out['prone_credit'].astype(bool)
+        only_a1 = ~okk
+        for c in primary_flag_cols:
+            if c in out.columns:
+                out.loc[only_a1, c] = False
+        counts.update(time0_rows_a1_owner_sample=int((ok_a1 & t0).sum()),
+                      time0_rows_valid_only_under_a1_owner=int((ok_a1 & ~ok & t0).sum()),
+                      time0_rows_valid_only_under_primary_owner=int((ok & ~ok_a1 & t0).sum()))
+    return out, counts

@@ -197,6 +197,37 @@ def test_an_uncharted_gap_in_the_window_is_counted_separately():
     o = sm.sbt_shifts(sh, resp, intub, para, ph, spo2, ext)
     assert o.empty and o.attrs['non_ps_rule']['removed_window_partly_uncharted'] == 1 and o.attrs['non_ps_rule']['removed_window_fully_charted'] == 0
 
+# ------------------------------------------------------------------ the 4-of-6 non-PS sensitivity (Nick 11/24): the non-PS hours stored on every row
+def test_non_ps_hours_are_stored_on_each_row_for_the_4_of_6_sensitivity():
+    assert abs(run({'a': dict()}).loc['a', 'sbt_screen_non_ps_hours'] - 6.0) < 1e-9          # volume control all night: 6 of 6
+    assert abs(run({'a': dict()}).loc['a', 'sbt_screen_charted_hours'] - 6.0) < 1e-9
+    r = run({'a': dict(edits=_ps_hours(3, 7))}).loc['a']                                         # volume control 01:00-03:00 only: 2 h
+    assert abs(r['sbt_screen_non_ps_hours'] - 2.0) < 1e-9 and not (r['sbt_screen_non_ps_hours'] >= 4)
+    r = run({'a': dict(edits=_ps_hours(5, 7))}).loc['a']                                         # 01:00-05:00: exactly 4 h, passes the sensitivity
+    assert abs(r['sbt_screen_non_ps_hours'] - 4.0) < 1e-9 and r['sbt_screen_non_ps_hours'] >= 4
+    edits = _ps_hours(-30, 7); edits.pop(at(1))                                                  # 1 h (01:00-02:00): in the primary, out of the sensitivity
+    r = run({'a': dict(edits=edits)}).loc['a']
+    assert abs(r['sbt_screen_non_ps_hours'] - 1.0) < 1e-9
+    o = run({'a': dict(edits=edits, add=[(at(4, 54), dict(mode_category='assist control-volume control', mode_name='ac/vc', pressure_support_set=np.nan))])})
+    assert abs(o.loc['a', 'sbt_screen_non_ps_hours'] - (1.0 + 6 / 60)) < 1e-9 and not (o.loc['a', 'sbt_screen_non_ps_hours'] >= 4)   # + a VC record 04:54-05:00: 1 h 6 min
+
+def test_a_t_piece_hour_counts_toward_the_4_hours_and_uncharted_time_never_does():
+    edits = _ps_hours(5, 7)
+    edits[at(1)] = PS_REC(mode_name='t-piece')                                                   # T-piece 01:00-02:00 + volume control 02:00-05:00 = 4 h
+    assert abs(run({'a': dict(edits=edits)}).loc['a', 'sbt_screen_non_ps_hours'] - 4.0) < 1e-9
+    sh, resp, intub, para, ph, spo2, ext = build({'a': dict()})
+    resp = resp[~((resp['ts'] >= at(2)) & (resp['ts'] < at(5)))]                                # nothing charted 02:00-05:00; a record holds at most 1 h here
+    o = sm.sbt_shifts(sh, resp, intub, para, ph, spo2, ext, gap_cap_hours=1)                     # (screen 1 fails on coverage; screen 2 may still give a row)
+    if len(o):
+        r = o.set_index(H).loc['a']
+        assert r['sbt_screen_non_ps_hours'] <= r['sbt_screen_charted_hours'] + 1e-9 and r['sbt_screen_charted_hours'] < 6
+
+def test_removed_shifts_are_listed_for_the_race_counts():
+    o = run({'a': dict(edits={t: PS_REC() for t in pd.date_range(T0, at(23), freq='h')}), 'b': dict()})
+    k = o.attrs['non_ps_removed_keys']
+    assert k[H].tolist() == ['a'] and k['date'].tolist() == [D] and k['removed_credited_under_old_rule'].tolist() == [True]
+    assert run({'b': dict()}).attrs['non_ps_removed_keys'].empty
+
 # ------------------------------------------------------------------ screen thresholds (strict, Nick's email)
 def e1(edits=None, **kw):
     o = run({'a': dict(edits=edits or {}, **kw)})

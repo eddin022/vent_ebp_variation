@@ -15,6 +15,8 @@ hosp=[];resp=[];hourly=[];labs=[];vit=[];prov=[];pos=[];medc=[];medi=[];adt=[];p
 for k in range(1,N+1):
     h=f'H{k:04d}_x'; pid=f'PT{k:04d}'
     hrs=int(rng.integers(30,130)); t0=L('2011-03-02 08:00')+pd.Timedelta(days=int(rng.integers(0,4500)),hours=int(rng.integers(0,6)))
+    persistent=(k%4==1)          # 11/24: persistent hypoxemia for 6 days (PF 100 on FiO2 0.8) with proning chances throughout, so Prone: Subsequent has credited shift rows
+    if persistent: hrs+=72       # (the extra days take extra random draws, so later stays differ from the pre-11/24 mini CLIF; the e2e checks are on properties, not exact values)
     if k%20==0: t0=t0.tz_convert(TZ).normalize()+pd.Timedelta(hours=23)         # intubated at 23:00 (the old daily table made a phantom row before day one)
     elif k%20==10: t0=t0.tz_convert(TZ).normalize()+pd.Timedelta(hours=5)       # intubated at 05:00 (belongs to the previous 07:00 shift)
     times=pd.date_range(t0,periods=hrs,freq='h'); age=int(rng.integers(19,90))
@@ -33,6 +35,8 @@ for k in range(1,N+1):
     psdays={d for d in days[1:] if rng.random()<plogis(-.4+eff_sbt[day_prov[d]])}      # pressure-support days (a charted trial) with no set tidal volume; the attending's tendency decides how often (the PS/PEEP limits are no longer applied)
     aclow={d for d in days[1:] if d not in psdays and rng.random()<.35}   # low FiO2/PEEP on a volume mode: SBT-eligible but no charted trial
     ps_val={d:(5. if rng.random()<plogis(.3+eff_sbt[day_prov[d]]) else 14.) for d in days}   # low support (SBT-like) vs higher support
+    if persistent:                                                                # high FiO2 / PEEP on the hypoxemic days (no trial, no low-support day)
+        psdays={d for d in psdays if (d-days[0]).days>=6}; aclow={d for d in aclow if (d-days[0]).days>=6}
     if k%53==0:                                                                   # arrives prone (the first-ever position record is prone), flipped supine 6 h later
         pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0,position_category='prone')); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=t0+pd.Timedelta(hours=6),position_category='not_prone'))
     else:
@@ -51,7 +55,7 @@ for k in range(1,N+1):
         resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=times[-1]+pd.Timedelta(hours=1),device_category='Nasal Cannula',tracheostomy=0,tidal_volume_set=np.nan,tidal_volume_obs=np.nan,fio2_set=.4,peep_set=np.nan,mode_category=None,mode_name=None,pressure_support_set=np.nan))
     for d in days:
         pidx=day_prov[d]
-        po2=80. if (d-days[0]).days<3 else 160.     # PF 100 on the first three days (FiO2 .8 days), else PF 200
+        po2=80. if (d-days[0]).days<(6 if persistent else 3) else 160.     # PF 100 on the first three days (six when persistent; FiO2 .8 days), else PF 200
         gh=15 if rng.random()<.25 else 10             # a quarter of the gases are drawn in the afternoon (short clock to midnight)
         labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=gh),lab_category='po2_arterial',lab_value_numeric=po2,reference_unit='mmHg'))
         labs.append(dict(hospitalizations_joined_id=h,lab_collect_dttm=d+pd.Timedelta(hours=6),lab_category='ph_arterial',lab_value_numeric=float(rng.normal(7.33,.06)),reference_unit=''))
@@ -66,7 +70,7 @@ for k in range(1,N+1):
         vit.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(hours=9),vital_category='spo2',vital_value=float(rng.normal(94,2))))
         if rng.random()<plogis(.2+eff_sup[pidx]) :
             medi.append(dict(hospitalizations_joined_id=h,admin_dttm=d+pd.Timedelta(hours=int(rng.integers(6,22))),med_category='pantoprazole',med_group='ppi',med_dose='40',mar_action_category='given'))
-        if rng.random()<plogis(-1.2+eff_prone[pidx]) and (d-days[0]).days<4:     # proned at 11:00 after the 10:00 gas, supine again 20:00
+        if rng.random()<plogis(-1.2+eff_prone[pidx]) and (d-days[0]).days<(6 if persistent else 4):     # proned at 11:00 after the 10:00 gas, supine again 20:00
             if rng.random()<.12:      # proned just after midnight (00:10 next day): a ding under the midnight rule, a credit if the window ran to 06:00
                 pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(days=1,minutes=10),position_category=('Prone' if k%3==0 else 'prone'))); pos.append(dict(hospitalizations_joined_id=h,recorded_dttm=d+pd.Timedelta(days=1,hours=9),position_category='not_prone'))
             else:

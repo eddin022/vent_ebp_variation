@@ -6,7 +6,8 @@ import pandas as pd
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 OUT = os.path.join(ROOT, 'tests', 'e2e', '_work', 'wrangler_out', 'output_to_box', 'for_nick')       # every file for Nick lives in output_to_box/for_nick/
 ALLOWED_IDS = {'base_rule_attending_before_after.csv'}
-NEW = ['prone_drop_reason_counts.csv', 'prone_gas_criteria_counts.csv', 'prone_rule_ladder.csv', 'prone_flowchart_counts.csv', 'sbt_flowchart_counts.csv', 'sup_flowchart_counts.csv']
+NEW = ['prone_drop_reason_counts.csv', 'prone_gas_criteria_counts.csv', 'prone_rule_ladder.csv', 'prone_flowchart_counts.csv', 'sbt_flowchart_counts.csv', 'sup_flowchart_counts.csv',
+       'sbt_race_counts.csv']      # Nick 11/24: SBT by race
 
 def test_new_csvs_have_no_small_counts_and_no_identifiers():
     if not os.path.isdir(OUT):

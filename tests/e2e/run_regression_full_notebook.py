@@ -52,12 +52,12 @@ if REAL_PLOT_FUNS:
     for name, s in REAL_PLOT_FUNS: R.append(s)
 R.append(f'''
 cat("=== post-notebook checks ===\\n")
-cat_plot <- provider_rate_plot(prone_re, "x"); .ggsave_real(file.path(tempdir(), "c.png"), plot = cat_plot, width = 6, height = 3); cat("caterpillar plot ok\\n")
-pa <- provider_proportion_plot(data = prone_data[[1]], outcome = !!sym("prone_credit"), plot_title = "t", fill_name = "f"); cat("proportion plot ok\\n")
-pb <- random_effect_aor(data = prone_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
+cat_plot <- provider_rate_plot(prone_all_re, "x"); .ggsave_real(file.path(tempdir(), "c.png"), plot = cat_plot, width = 6, height = 3); cat("caterpillar plot ok\\n")
+pa <- provider_proportion_plot(data = prone_all_data[[1]], outcome = !!sym("prone_credit"), plot_title = "t", fill_name = "f"); cat("proportion plot ok\\n")
+pb <- random_effect_aor(data = prone_all_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
 res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
-stopifnot(nrow(res) >= {9 if os.environ.get('EBP_SENSITIVITIES') == '1' else 6}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+stopifnot(nrow(res) >= {14 if os.environ.get('EBP_SENSITIVITIES') == '1' else 9}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
 # the profile intervals (plans/261116.md Phase 3): every summary carries the method and finite bounds around its point, or a printed failure
 for (s in model_summaries) {{
   stopifnot(grepl("profile likelihood", s$interval_method), !is.null(s$icc_logit_pooled), !is.null(s$ci_n_failed))
@@ -69,14 +69,22 @@ fv <- read.csv(file.path(output_box_path, "summary_figure_attending_variation_va
 stopifnot(all(c("interval_method", "upper_only") %in% names(fv)), file.exists(file.path(output_box_path, "ebp_diagnostics", "14_profile_intervals.csv")))
 cat(sprintf("intervals ok: %d summaries, %d per-fit rows\n", length(model_summaries), nrow(read.csv(file.path(output_box_path, "ebp_diagnostics", "14_profile_intervals.csv")))))
 stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_variation.png")), file.exists(file.path(output_box_path, "summary_figure_attending_variation_values.csv")),
-          file.exists(file.path(output_box_path, "for_nick", "prone_attending_counts_by_min_rows.csv")), file.exists(file.path(output_box_path, "for_nick", "attending_counts_by_min_rows_other_models.csv")))
+          file.exists(file.path(output_box_path, "for_nick", "prone_attending_counts_by_min_rows.csv")), file.exists(file.path(output_box_path, "for_nick", "attending_counts_by_min_rows_other_models.csv")),
+          file.exists(file.path(output_box_path, "for_nick", "race_odds_ratios_all_models.csv")), file.exists(file.path(output_box_path, "rates_by_year_all.png")),
+          file.exists(file.path(output_box_path, "rates_by_year_values.csv")))
+# Nick 11/24: the eight primary models are on the MOR figure; the race table covers them
+stopifnot(nrow(fv) == 8, setequal(unique(read.csv(file.path(output_box_path, "for_nick", "race_odds_ratios_all_models.csv"))$model), fv$model_name))
+for (nm in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SUP: 2011-2021", "SUP: 2022-2025", "SUP: All years (supplement)")) stopifnot(nm %in% res$model)
+rv <- read.csv(file.path(output_box_path, "rates_by_year_values.csv"))
+stopifnot(all(rv$adjusted >= 0 & rv$adjusted <= 1, na.rm = TRUE), !any(grepl("^[1-9]$", as.character(rv$rows))), !any(grepl("^[1-9]$", as.character(rv$credited))))
+cat("11/24 outputs ok: race table, rates by year, eight rows on the MOR figure\n")
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{
   idx <- as.integer(sub("Q", "", re$prov_npi_shifted)); r <- cor(log(re$AOR), eff[idx + 1])
   cat(sprintf("  %-14s correlation of estimated attending effect with the truth: %+.2f (expected sign %+d)\\n", label, r, expect_sign)); stopifnot(expect_sign * r > 0.4)
 }}
-recovery(prone_re, truth$prone, "prone", 1); recovery(sup_re, truth$sup, "SUP", 1); recovery(sbt_re, truth$sbt, "SBT", 1); recovery(hyper_re, truth$glucose, "hyperglycemia", -1)
+recovery(prone_all_re, truth$prone, "prone (All)", 1); recovery(sup_re, truth$sup, "SUP", 1); recovery(sbt_re, truth$sbt, "SBT", 1); recovery(hyper_re, truth$glucose, "hyperglycemia", -1)
 cat("FULL NOTEBOOK RUN PASSED\\n")
 ''')
 script = os.path.join(HERE, '_work', 'regression_full_notebook.R'); os.makedirs(os.path.dirname(script), exist_ok=True)

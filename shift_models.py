@@ -83,13 +83,16 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
                  death within 12 h of extubation).
     Returns HOSP, date, sbt_eligible, met_time, sbt_e1, sbt_s2, sbt_t1_with_limits, sbt_t1_without_limits, sbt_t2_with_limits, sbt_t2_without_limits,
     sbt_extubated, sbt_trial_without_limits (a charted trial, extubation not counted), sbt_performed_with_limits, sbt_performed_without_limits, sbt_performed,
-    sbt_ps_at_screen.
+    sbt_ps_at_screen, sbt_screen_non_ps_hours (charted IMV hours in the screen window on a mode other than PS/CPAP; the 4-of-6 sensitivity, Nick 11/24, keeps rows
+    with >= 4; uncharted time never counts, so a window with fewer charted hours cannot pass), sbt_screen_charted_hours (charted IMV hours in the window).
     The non-PS rule's removals are counted in out.attrs['non_ps_rule'] (aggregate): shifts removed, of them credited under the old rule, and
-    whether their window was fully charted (PS/CPAP throughout, or under the minimum of non-PS time) or partly uncharted (gaps beyond the hold cap)."""
+    whether their window was fully charted (PS/CPAP throughout, or under the minimum of non-PS time) or partly uncharted (gaps beyond the hold cap);
+    out.attrs['non_ps_removed_keys'] lists the removed (HOSP, date) pairs for aggregate counts (by race)."""
     c = {**SBT_DEFAULTS, **overrides}
     non_ps_min = np.timedelta64(int(round(c['screen_min_non_ps_hours'] * 3600)), 's')
     removed = dict(shifts_removed=0, removed_credited_under_old_rule=0, removed_with_extubation_in_chances=0, removed_window_fully_charted=0,
                    removed_window_partly_uncharted=0)
+    removed_keys = []
     cap = np.timedelta64(int(c['gap_cap_hours'] * 3600), 's')
     para = paralytic_runs(paralytic, c['paralytic_gap_hours'])
     para_by = {k: (v['start'].to_numpy('datetime64[ns]'), v['end'].to_numpy('datetime64[ns]')) for k, v in para.groupby(HOSP)}
@@ -175,6 +178,7 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
             if not row:
                 continue
             if non_ps_min > np.timedelta64(0, 's') and cov_non_ps < non_ps_min:
+                removed_keys.append((hid, pd.Timestamp(d), bool(performed)))
                 removed['shifts_removed'] += 1                                    # the whole shift is out (Casey 11/17), screen 2 cannot bring it back
                 removed['removed_credited_under_old_rule'] += int(performed)
                 removed['removed_with_extubation_in_chances'] += int(bool(ex1 or ex2))   # weaned on PS overnight, extubated in the morning: removed too
@@ -189,11 +193,16 @@ def sbt_shifts(shifts, resp, intubation, paralytic=None, ph=None, spo2=None, ext
                              sbt_e1=e1, sbt_s2=s2, sbt_t1_with_limits=t1_wl, sbt_t1_without_limits=t1_nl,
                              sbt_t2_with_limits=t2_wl, sbt_t2_without_limits=t2_nl, sbt_extubated=bool(ex1 or ex2), sbt_trial_without_limits=trial_only_nl,
                              sbt_performed_with_limits=bool(t1_wl or t2_wl), sbt_performed_without_limits=bool(t1_nl or t2_nl),
-                             sbt_performed=performed, sbt_ps_at_screen=ps_at_screen))
+                             sbt_performed=performed, sbt_ps_at_screen=ps_at_screen,
+                             sbt_screen_non_ps_hours=float(cov_non_ps / np.timedelta64(1, 's')) / 3600.0,
+                             sbt_screen_charted_hours=float(cov / np.timedelta64(1, 's')) / 3600.0))
     cols = [HOSP, 'date', 'sbt_eligible', 'met_time', 'sbt_e1', 'sbt_s2', 'sbt_t1_with_limits', 'sbt_t1_without_limits', 'sbt_t2_with_limits',
-            'sbt_t2_without_limits', 'sbt_extubated', 'sbt_trial_without_limits', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sbt_performed', 'sbt_ps_at_screen']
+            'sbt_t2_without_limits', 'sbt_extubated', 'sbt_trial_without_limits', 'sbt_performed_with_limits', 'sbt_performed_without_limits', 'sbt_performed', 'sbt_ps_at_screen', 'sbt_screen_non_ps_hours',
+            'sbt_screen_charted_hours']
     out = pd.DataFrame(rows, columns=cols)
     out.attrs['non_ps_rule'] = removed
+    # the removed shifts themselves (hospitalization, shift date, credited under the old rule): aggregated by race in the wrangler, never written as rows
+    out.attrs['non_ps_removed_keys'] = pd.DataFrame(removed_keys, columns=[HOSP, 'date', 'removed_credited_under_old_rule'])
     return out
 
 

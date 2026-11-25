@@ -27,8 +27,11 @@ WRANGLER = {'SHIFT_START_HOUR': '7', 'PRONE_ENTRY_DESIGN': "'barker'", 'PRONE_SE
             'SBT_COMFORT_DEATH_HOURS': '12', 'SBT_PARALYTIC_LOOKBACK_HOURS': '2',
             # the 11/13 decisions (plans/261116.md): SBT non-PS screen hour, SUP dose present, prone timeout as a sensitivity only, the transfer definition
             'SBT_SCREEN_MIN_NON_PS_HOURS': '1', 'SUP_REQUIRE_DOSE': 'True', 'PRONE_STATE_TIMEOUT_HOURS': 'None', 'PRONE_SENS_TIMEOUT_HOURS': '48',
-            'TRANSFER_VENT_WITHIN_HOURS': '2', 'TRANSFER_ADMISSION_TYPES': "('osh', 'facility')"}
-REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '1', 'PRONE_PRIMARY_SAMPLE': '"pooled"', 'PROFILE_LEVEL': '0.95', 'PROFILE_MAX_SD': '5'}
+            'TRANSFER_VENT_WITHIN_HOURS': '2', 'TRANSFER_ADMISSION_TYPES': "('osh', 'facility')",
+            # Nick 11/24: the 4-of-6 non-PS SBT sensitivity
+            'SBT_SENS_MIN_NON_PS_HOURS': '4'}
+REGRESSION = {'MIN_PROVIDER_OPPORTUNITY_DAYS': '1', 'PRONE_PRIMARY_SAMPLE': '"time0"', 'PROFILE_LEVEL': '0.95', 'PROFILE_MAX_SD': '5',
+              'SUP_ERA_SPLIT_YEAR': '2022', 'SBT_SENS_MIN_NON_PS_HOURS': '4'}     # Nick 11/24: Prone: Initial is the primary; SUP in two eras; SBT 4-of-6
 
 def test_wrangler_constants_exist_with_the_documented_defaults():
     for name, want in WRANGLER.items():
@@ -70,11 +73,16 @@ def test_python_function_defaults_match_the_docs():
     assert sig(sm.given_doses)['require_dose'] is True and sig(sm.transfer_flag)['within_hours'] == 2 and sig(sm.transfer_flag)['transfer_types'] == ('osh', 'facility')
     import shift_logic as sl
     assert sl.FIO2_MAX_FRACTION == 1.0
+    import ebp_diagnostics
+    assert ebp_diagnostics.SUP_ERA_SPLIT_YEAR == int(const('vent_ebp_regressions.ipynb', 'SUP_ERA_SPLIT_YEAR').split()[0]), 'the diagnostics SUP eras != the regression eras'
+    assert int(const('vent_ebp_wrangler.ipynb', 'SBT_SENS_MIN_NON_PS_HOURS').split()[0]) == int(const('vent_ebp_regressions.ipynb', 'SBT_SENS_MIN_NON_PS_HOURS').split()[0])
 
 def test_tracked_docs_do_not_state_retired_rules_as_current():
     banned = ["Anna's windows", "owns the whole day", "prone_cohort_entry", "prone_day_one", "sup72", "day-level prone", "5 h after intubation on day 1",
               "procedural location in the 48 h before meeting criteria", "`MIN_PROVIDER_OPPORTUNITY_DAYS = 10`", "MIN_PROVIDER_OPPORTUNITY_DAYS = 10 rows",
-              "Wald intervals for MOR"]
+              "Wald intervals for MOR",
+              # retired 11/24 (Nick): Time 0 became the primary prone model; the per-hospital SUP fits and the "from 2022" sensitivity are gone
+              "Prone, Time 0 only", "Time 0 only model", "fits for hospitals with >= 20 attendings", "SUP_HOSPITAL_MIN_EACH_OUTCOME"]
     for f in ['proning_methods.md', 'prone_method_summary.md', 'README.md', 'ask_nick.md', 'CLAUDE.md']:
         if f == 'CLAUDE.md' and not os.path.exists(os.path.join(ROOT, f)):
             continue                                                            # gitignored: only on the development machine, not at the site

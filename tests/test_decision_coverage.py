@@ -35,8 +35,10 @@ def test_decisions_kept_unchanged_on_11_13_still_hold():
     assert 'HAVING count >= 25' in w, 'the base rule keeps attendings with >= 25 first-shift encounters'
     assert 'trach_first_date' in w, 'the tracheostomy exclusion (every shift from the first trach record on) is still applied'
     assert re.search(r'^PRONE_LATE_ONSET_MIN_HOURS\s*=\s*12\b', w, re.M) and 'late_onset' in w, 'late-onset entry stays in the primary'
-    assert 'list(label = "Prone sensitivity: 48 h timeout' in r and 'prone_opportunity_t48' in r, 'the 48 h timeout runs next to the primary, not instead of it'
-    assert 'build_prone_dataset(completed_prone_list[[i]], "time0")' in r, 'the Time 0 only model is built from the primary prone sample (the same Time 0 rows and credit)'
+    assert 'list(label = "Prone: All sensitivity: 48 h timeout' in r and 'prone_opportunity_", sfx' in r, 'the 48 h timeout runs next to Prone: All, not instead of it (Nick 11/24)'
+    assert re.search(r'^PRONE_STATE_TIMEOUT_HOURS\s*=\s*None\b', w, re.M), 'no timeout stays the main version of Prone: All (Nick 11/24)'
+    for smp in ('"time0"', '"shift"', '"pooled"'):
+        assert f'build_prone_dataset(completed_prone_list[[i]], {smp})' in r, f'the three prone models are built from the one prone sample ({smp}; Nick 11/24)'
     assert re.search(r're_terms <- paste0\("\(1 \| ", random_effect, "\)"', r), 'attending-only random intercept (no hospitalization term)'
 
 def test_nonsustained_time0_rows_are_still_credited():

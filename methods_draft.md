@@ -1,0 +1,106 @@
+# Methods and limitations: working draft
+
+Draft text for the paper (target: the Perspective, Nick 11/24). It collects the Methods and limitation points Nick asked for (11/13 comments, 11/24 reply) in one tracked file. The design itself is in `proning_methods.md` and CLAUDE.md, and the code is the reference. Numbers in [brackets] come from the next real-data run. Numbers marked 261119 come from the first run and must be checked after the rerun.
+
+Items marked **(provisional)** are Casey's 11/24 calls, waiting on Nick's confirmation (next summary page).
+
+## Cohort and attribution
+
+Adults in an ICU on invasive mechanical ventilation, first ventilator episode of at least 24 hours. Each hospitalization is followed on 7 AM to 7 AM shifts and attributed to the shifted attending column. A shift row belongs to the attending at the shift's first ventilated hour. An event-attributed row (a prone start, a Time 0 row, a SUP dose) belongs to the attending at the event hour. Attendings need at least 25 first-shift encounters; no further per-model minimum is applied.
+
+Excluded:
+- every shift from the shift holding the first tracheostomy record onward;
+- every shift from the first ECMO record onward;
+- age under 18;
+- hospitals outside the study network;
+- shifts with no attending.
+
+**Arterial blood gas funnel (Nick's gas check, 11/13).** Of about 1,900 stays with no arterial PaO2, only 53 had any raw arterial PO2 row. 51 of those were 2025 gases present in the November data build but not the January one; the remaining stays were followed on venous gases. Stays whose only PaO2 falls outside ventilator episode 1 remain excluded.
+
+## Prone positioning: three models (Nick 11/24)
+
+- **Prone: Initial (primary).** One row per patient who met Barker's criteria:
+  - sustained hypoxemia: a qualifying gas at 0-36 h and another at 36-72 h after intubation; or
+  - nonsustained hypoxemia: one qualifying gas at 0-72 h and proned within 24 h of it.
+
+  The outcome is proning within 72 h of intubation or within 24 h of meeting the criteria, whichever is later. This is the first proning decision, made before any earlier proning can influence the next, which makes it the cleanest measure of attending practice. It replicates Barker et al.
+- **Prone: Subsequent.** Every later 7 AM to 7 AM shift in which the patient still met the criteria and was supine, counted when at least 4 in-state supine hours had accrued or a prone session started. A prone start is credited to the attending at the start hour. **(Provisional.)** This includes patients never proned in the Time 0 window; Nick's wording described re-proning after a first session.
+- **Prone: All.** Both row types, with the row type as a fixed effect.
+
+**Time 0 attribution.** The row belongs to the attending at the gas where the criteria were met. If a different attending proned the patient, that attending owns the row and the credit, and the first attending is not penalized.
+
+- A Time 0 row whose owning attending fails the 25-encounter rule is excluded: 204 rows in 261119 (Nick accepted this, 11/13).
+- In 261119, 316 of the 1,042 Time 0 credits went to a different attending. We report [n] credited rows where the patient was proned before the criteria-met gas.
+- A sensitivity analysis gives every Time 0 row and its credit to the attending at the criteria-met gas. **(Provisional:** the credit stays with that attending even when the patient was proned before the gas.)
+
+**Covariates.** Time 0 covariates are measured at the first qualifying gas (Nick 11/24). Shift-row covariates are measured at the shift's first in-state hour. COVID-19 is a patient-level flag (SARS-CoV-2 detected within 14 days before the first shift); its odds ratio is reported, and no pandemic-period terms are used (Nick 11/24).
+
+**Sensitivity analyses.**
+- *Prone: Initial:*
+  - excluding transfers admitted already ventilated;
+  - the criteria-met attending as owner.
+- *Prone: All:*
+  - the "should be proned" state ending after 48 h with no qualifying gas;
+  - the state ending at the first supine hour with FiO2 below 0.6;
+  - excluding transfers admitted already ventilated.
+
+  For the two state analyses, covariates are measured at each row's own first in-state hour, and each sample was imputed separately. The model without the timeout is the main version of Prone: All (MOR 1.71 in 261119).
+
+## Spontaneous breathing trial
+
+Screen: the 6 hours before 7 AM, at least 24 hours after intubation, no paralytic, PEEP below 10, FiO2 below 0.5, pH at least 7.2 and SpO2 at least 88. A trial is a PS/CPAP or T-piece record, or an extubation, between 7 AM and 7 PM.
+
+The screen window needs at least 1 hour on a mode other than PS/CPAP (Nick 11/13); otherwise the shift has no SBT row. In 261119 this removed 2,563 shifts. Of these:
+- 2,284 had been credited under the old rule;
+- 439 (17%) had a partly uncharted window.
+
+A sensitivity analysis requires at least 4 of the 6 screen hours on a non-PS mode (Nick 11/24). It counts charted time only, so a window with fewer than 4 charted hours cannot pass.
+
+**Race (do not write up yet, Nick 11/24).** The race odds ratios from all eight models and the SBT counts by race (screen passed, trial given) go to Nick first.
+
+## Stress ulcer prophylaxis
+
+One row per hospitalization still ventilated at hour 48. A given dose (with a dose recorded) after intubation and before hour 48 is credited to the attending at the dose hour. No dose is attributed to the attending at hour 48.
+
+**Two eras (provisional, Nick 11/24).** SUP was added to an order set in 2022, so the main SUP result is two models, 2011-2021 and 2022-2025. The 2022-2025 model is reported like hypoglycemia: its MOR with the profile upper bound. The all-years model (MOR 1.33 in 261119) is in the supplement.
+
+The hospital-by-year table shows SUP rates as bands where a count is 1-9; there are no separate per-hospital models. SUP is presented as a ceiling outcome. The pre-2022 variation may partly reflect charting, not practice.
+
+## Glucose
+
+- **Hypoglycemia:** a valid reading of 50 mg/dL or less during a ventilated hour of the shift.
+- **Hyperglycemia:** a time-weighted average above 180 mg/dL over the shift's ventilated hours.
+
+Both require at least one reading and at least 4 ventilated hours in the shift; the models use avoidance, so TRUE means adherent. A sensitivity analysis starts each hospitalization at its first glucose of 180 or below (Nick 10/26 and 11/24).
+
+**Hypoglycemia wording (Nick 11/24):** "no detectable between-attending variation"; MOR 1.00 with the profile upper bound 1.20 in 261119.
+
+**NNT:** shown as "not meaningful" when the MOR rounds to 1.00.
+
+## Statistical analysis
+
+Each practice uses a mixed-effects logistic regression with a random intercept for the attending. The adjustment set is:
+- age, race, sex, admission year;
+- Elixhauser comorbidity (van Walraven), hospital, ICU type;
+- BMI, SpO2:FiO2 ratio, pCO2, pH, LAPS2;
+- COVID-19.
+
+Missing covariates were imputed by chained equations (m = 5) separately for each model sample, with the model's outcome in the imputation model and the attending left out. Estimates were pooled with Rubin's rules.
+
+**Intervals (decided with Nick 11/17):** Between-attending variation was summarized by the median odds ratio (MOR) and the intraclass correlation coefficient (ICC), both functions of the standard deviation (SD) of the attending random intercept. The SD was pooled across the imputed datasets with Rubin's rules, and the MOR and ICC were computed from the pooled SD. 95% confidence intervals were likelihood-ratio (profile) intervals for the attending SD. In each imputed dataset the interval was the set of SD values at which the deviance, with the fixed effects re-estimated at each value (the lme4 deviance function with nAGQ = 0), was within 3.84 of its minimum. The bounds were pooled across imputations by applying Rubin's rules separately to the lower and upper half-widths, then transformed to the MOR and ICC scales, which increase monotonically with the SD. When the deviance at SD 0 was within the cutoff, the lower bound was 0 (MOR 1, ICC 0); at this boundary the 3.84 cutoff is conservative. In three models these intervals agreed with the full Laplace profile likelihood to within 0.003 on the MOR scale for the two larger models and 0.02 for the smallest (Supplementary Table X).
+
+**Figures (Nick 11/24):** one MOR figure with the eight primary models, and adherence by admission year for each practice. Raw rates are shown, along with rates adjusted by marginal standardization over each model's sample. There is no site section.
+
+## Limitations
+
+- Attending-only random intercept, with no patient or hospitalization term (Nick's call). Fits with a hospitalization intercept did not converge. In the glucose, SBT, SUP daily and Prone: Subsequent models, an attending covers runs of shifts for the same patient, so unmodeled patient persistence can appear as attending variance.
+- The nAGQ = 0 deviance used for the intervals is an approximation (benchmarked against the full profile in the supplement).
+- SUP is close to a ceiling, and it entered an order set in 2022.
+- Hypoglycemia events are sparse.
+- COVID-19 is a patient-level test flag, not a pandemic-period effect; attendings who worked the surges carry more of those rows.
+- LAPS2 and Elixhauser are not re-timed to the row.
+- Time 0 covariates are measured at the first qualifying gas, while attribution is at the criteria-met gas.
+- Barker's covariates code status and vasopressors are not adjusted for.
+- Entry through the nonsustained path is conditioned on proning, as in Barker.
+- The shifted attending column is assumed to run 7 AM to 7 AM.
+- The 24-hour ventilation minimum (Barker had none).

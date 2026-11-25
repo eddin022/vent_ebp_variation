@@ -41,6 +41,10 @@ PRONE_FLOW = {
     'time0_credited': 'Time 0 rows where the patient was proned in the window (credit).',
     'time0_credited_to_other_attending': 'Time 0 rows credited to a DIFFERENT attending than the one at the criteria-met gas (that attending owns the row and the credit).',
     'time0_arrived_prone': 'Time 0 rows of patients who arrived prone.',
+    'time0_credited_proned_before_criteria': 'Nick 11/24: credited Time 0 rows whose first prone episode started BEFORE the criteria-met gas (the patient was proned before the criteria were met).',
+    'time0_credited_proned_before_criteria_owned_by_a1': 'Of those, rows owned by the attending at the criteria-met gas (A1).',
+    'time0_credited_proned_before_criteria_owned_by_other': 'Of those, rows owned by a different attending (the one at the first prone start).',
+    'time0_credited_proned_before_criteria_arrived_or_carried_prone': 'Of those, rows of patients who arrived prone or were already prone at intubation (they stay with A1 by rule).',
     'hosp_late_onset_entry': 'Hospitalizations that missed the Time 0 gate but have two physiology gases 12-48 h apart: they enter the shift phase at the second gas.',
     'shift_rows': 'Shift-phase rows built (every shift in which the patient "should be proned" and has an opportunity, plus inherited-only shifts).',
     'shift_rows_opportunity': 'Shift rows that are an opportunity in the primary analysis (a prone start while due, or >= 4 h due and supine).',
@@ -53,12 +57,25 @@ PRONE_FLOW = {
     'shift_lowfio2_credited_rows': 'Sensitivity, low FiO2: of those, credited shift rows.',
     'shift_lowfio2_rows_provider_differs': 'Sensitivity, low FiO2: opportunity rows whose attending would differ from the primary row\'s (should be near 0).',
     'shift_lowfio2_rows_first_in_state_hour_differs': 'Sensitivity, low FiO2: opportunity rows whose first in-state hour differs from the primary row\'s (should be near 0).',
+    'shift_t48_rows_covariates_at_own_anchor': 'Sensitivity, 48 h timeout: variant rows whose covariates are now measured at their own first in-state hour because it differs from the primary row\'s (11/24 fix).',
+    'shift_lowfio2_rows_covariates_at_own_anchor': 'Sensitivity, low FiO2: variant rows whose covariates are now measured at their own first in-state hour (11/24 fix).',
     'shift_rows_inherited_only': 'Shift rows that are NOT an opportunity in the primary analysis because the hours are inherited from an earlier prone start (the sensitivity credits them).',
     'prone_rows_before_attending_filter': 'Time 0 + shift rows before the attending base rule (>= 25 first-shift encounters) is applied to the credited/attributed attending.',
     'time0_rows_dropped_credited_attending_not_valid': 'Q26: Time 0 rows DROPPED because the attending who owns the credit fails the base rule (count requested by Nick).',
     'time0_rows_dropped_attending_missing': 'Time 0 rows dropped because no attending is recorded at that hour.',
     'shift_rows_dropped_attending_not_valid_or_missing': 'Shift rows dropped because the attending fails the base rule or is missing.',
-    'prone_rows_without_a_shift_row': 'Rows that could not be linked to a shift row of the shift table (should be near 0).',
+    'time0_rows_a1_owner_sample': 'Criteria-met-owner sensitivity (Nick 11/24): Time 0 rows whose criteria-met attending (A1) passes the base rule; A1 owns each row and its credit.',
+    'time0_rows_valid_only_under_a1_owner': 'Time 0 rows in the criteria-met-owner sample but NOT in the primary (the attending at the first prone start fails the base rule; part of the Q26 drop).',
+    'time0_rows_valid_only_under_primary_owner': 'Time 0 rows in the primary but NOT in the criteria-met-owner sample (A1 fails the base rule or is missing).',
+    'prone_rows_without_a_shift_row': 'Rows that could not be linked to a shift row of the shift table and are dropped (11/20 review: 157). The rows below say why.',
+    'prone_rows_without_a_shift_row_time0_trach_shift_or_later': 'Of those, Time 0 rows whose shift is at or after the shift holding the first tracheostomy record (that shift is excluded).',
+    'prone_rows_without_a_shift_row_time0_ecmo_shift_or_later': 'Of those, Time 0 rows whose shift is at or after the shift holding the first ECMO record (excluded).',
+    'prone_rows_without_a_shift_row_time0_other_shift_missing': 'Of those, Time 0 rows whose shift is missing for another reason (e.g. no attending recorded on it). Should be near 0.',
+    'prone_rows_without_a_shift_row_shift_trach_shift_or_later': 'Of those, shift rows at or after the first tracheostomy shift.',
+    'prone_rows_without_a_shift_row_shift_ecmo_shift_or_later': 'Of those, shift rows at or after the first ECMO shift.',
+    'prone_rows_without_a_shift_row_shift_other_shift_missing': 'Of those, shift rows missing for another reason. Should be near 0.',
+    'time0_rows_without_a_shift_row_credited': 'Of the Time 0 rows without a shift row, credited ones.',
+    'prone_rows_hospital_taken_from_shift_row': 'Opportunity rows whose gas / first in-state hour had no mapped hospital: the hospital is taken from the shift row (the admission) instead of imputed (11/20 review: 506).',
     'model_rows': 'Prone opportunity rows (Time 0 + shift), ALL admission years and before the regression notebook\'s exclusions; the model itself keeps 2014 on (see opportunity_rows_admit_2014_on).',
     'model_rows_credited': 'Of the opportunity rows (all years), credited rows (the outcome = 1).',
     'model_rows_time0': 'Opportunity rows (all years) that are Time 0 rows.',
@@ -66,7 +83,10 @@ PRONE_FLOW = {
     'model_hospitalizations': 'Distinct hospitalizations with a prone opportunity row (all years).',
     'opportunity_rows_admit_2014_on': 'Opportunity rows from admissions in 2014 or later: the rows the Prone model starts from (before the regression notebook drops rows missing an attending).',
     'opportunity_rows_admit_2014_on_credited': 'Of those (2014 on), credited rows.',
-    'opportunity_rows_admit_2014_on_time0': 'Of those (2014 on), Time 0 rows (the Barker replication sample).',
+    'opportunity_rows_admit_2014_on_time0': 'Of those (2014 on), Time 0 rows: the Prone: Initial model (the primary prone model, Nick 11/24; Barker replication).',
+    'opportunity_rows_admit_2014_on_shift': 'Of those (2014 on), shift rows: the Prone: Subsequent model. Prone: All = both.',
+    'a1_owner_time0_rows_admit_2014_on': 'Criteria-met-owner sensitivity, 2014 on: its Time 0 rows (compare with opportunity_rows_admit_2014_on_time0).',
+    'a1_owner_time0_rows_admit_2014_on_credited': 'Of those, credited rows (the credit is unchanged; only the owner changes).',
     'time0_rows_arrived_ventilated_transfer': 'Nick 11/13: Time 0 rows (all years) of transfers admitted already ventilated (outside-hospital or facility admission, first IMV record at most 2 h after admission).',
     'opportunity_rows_arrived_ventilated_transfer': 'Opportunity rows (Time 0 + shift, all years) of such transfers: the rows the no-transfer sensitivity removes.',
     'opportunity_rows_admit_2014_on_time0_arrived_ventilated_transfer': 'Time 0 rows from 2014 on that are such transfers.',
@@ -97,6 +117,10 @@ SBT_FLOW = {
     'non_ps_rule_removed_with_extubation': 'Of the removed shifts, those with an extubation in 07:00-19:00 (weaned on PS/CPAP overnight and extubated): removed too under the whole-shift rule, a consequence to know.',
     'non_ps_rule_removed_window_fully_charted': 'Of the removed shifts, those whose screen window was fully charted (PS/CPAP throughout, or under 1 h of other modes).',
     'non_ps_rule_removed_window_partly_uncharted': 'Of the removed shifts, those whose screen window had uncharted time (records more than 4 h apart) and no non-PS hour; removed although not charted as PS the whole window.',
+    'nonps4_sensitivity_rows': 'Sensitivity (Nick 11/24): model-sample rows with at least 4 of the 6 screen hours (01:00-07:00) charted on a non-PS mode.',
+    'nonps4_rows_removed': 'Model-sample rows the 4-of-6 sensitivity removes (1 to under 4 h of non-PS time).',
+    'nonps4_rows_removed_credited': 'Of those, credited rows.',
+    'nonps4_rows_removed_window_under_4h_charted': 'Of those, rows whose screen window had under 4 charted hours in total (they cannot pass the 4 h rule whatever the mode).',
 }
 
 SUP_FLOW = {
@@ -192,7 +216,8 @@ FILES = [
     # (file, written by, ask_nick item / decision it informs, how to read it)
     ('base_rule_attending_before_after.csv', 'wrangler, "Q16" cell',
      'Q16 (keep the base rule of >= 25 first-shift encounters?). Which attendings move IN or OUT now that the first-encounter count is taken at the shift\'s first IMV hour instead of day one.',
-     'One row per attending (REAL prov_npi_shifted IDs, exact counts). status = kept under both / moves OUT / moves IN / cut under both.'),
+     'One row per attending with at least one first encounter under EITHER rule (REAL prov_npi_shifted IDs, exact counts), so it lists more attendings than the pool in task20_provider_dropoff.txt, '
+     'which counts the new rule only (261119: 1,972 vs 1,923; the 49 had a first encounter only under the old day-one rule). status = kept under both / moves OUT / moves IN / cut under both.'),
     ('prone_flowchart_counts.csv', 'wrangler, prone cell',
      'Q22 (procedural exclusion dropped: hosp_procedural_flag_among_entry), Q26 (Time 0 rows dropped for an invalid credited attending), the Time 0 gate and shift row counts, hourly FiO2/PEEP completeness, covariate missingness.',
      'step / n / meaning, in pipeline order from the hourly table down to the model rows.'),
@@ -211,6 +236,12 @@ FILES = [
      'Open item 2 in ask_nick.md (the 10-row attending minimum): attendings left at 2, 3, 5, 10 and 25 rows for the pooled, Time 0-only and shift-only prone samples.',
      'Counts of attendings by minimum; written only when the regression notebook has run.'),
     ('attending_counts_by_min_rows_other_models.csv', 'regression notebook (R)', 'The same table for the SBT, SUP and glucose models.', 'Written only when the regression notebook has run.'),
+    ('sbt_race_counts.csv', 'wrangler, SUP cell (SBT model counts)',
+     'Nick 11/24 (race, before any write-up): by race, shifts past the 24 h mark, shifts removed by the non-PS rule, shifts that passed a screen, shifts with a trial, and the same at the hospitalization level.',
+     'One row per race category; counts of 1 to 9 as "<10" (and a second cell hidden where one is); percentages blank when a count is suppressed.'),
+    ('race_odds_ratios_all_models.csv', 'regression notebook (R)',
+     'Nick 11/24: the race odds ratios (White = reference) from every primary model: Prone: Initial, Subsequent and All; SBT; SUP 2011-2021 and 2022-2025; hypoglycemia; hyperglycemia.',
+     'One row per model and race level: pooled OR, 95% CI, p, and the model rows in that level (1 to 9 as "<10"). Written only when the regression notebook has run.'),
 ]
 
 
@@ -226,7 +257,7 @@ def manifest_text(folder_path, run_label=None):
              '  * Nothing here has been checked against real data before this run: the first thing to look at is the "Printed checks" list at the end.', '',
              'FILES', '-----']
     for f, by, answers, how in FILES:
-        status = 'present' if f in present else ('not here: written by the regression notebook (run it, then it appears)' if 'regression' in by else 'NOT WRITTEN: that section did not run')
+        status = 'present' if f in present else ('not here: written by the regression notebook (run it, then rebuild this manifest: python nick_outputs.py <output_to_box path>)' if 'regression' in by else 'NOT WRITTEN: that section did not run')
         lines += [f'{f}   [{status}]', f'    written by: {by}', f'    answers:    {answers}', f'    reading it: {how}', '']
     lines += ['PRINTED CHECKS (in the wrangler output, not files)',
               '  * Is prov_npi_shifted 7 AM to 7 AM? (share of shifts with more than one provider; provider changes by hour of day) - ask_nick.md item 1',
@@ -242,3 +273,11 @@ def write_manifest(output_box_path, run_label=None):
     with open(os.path.join(p, MANIFEST), 'w', encoding='utf-8') as fh:
         fh.write(manifest_text(p, run_label))
     return os.path.join(p, MANIFEST)
+
+
+if __name__ == '__main__':
+    # Rebuild the manifest after the regression notebook has written its files (run_pipeline.py does this; 11/20 review: the manifest listed them as missing)
+    import sys
+    if len(sys.argv) != 2:
+        sys.exit('usage: python nick_outputs.py <output_to_box path>')
+    print(write_manifest(sys.argv[1]))

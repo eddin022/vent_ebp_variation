@@ -4,11 +4,19 @@ Status 11/11: the redesign questions (plan `plans/261110_plan.md`, questions `pl
 
 **Where the numbers are:** `output_to_box/for_nick/` (manifest `FOR_NICK.txt` lists each file and the question it answers; the attending table there has real IDs, for Nick only).
 
+## To confirm in the next summary page (Casey's provisional answers to Nick's 11/24 reply; the code follows them)
+
+1. **Prone: Subsequent population.** Built as every shift row after the Time 0 window (or a late-onset entry), so a patient who should have been proned but never was still counts. Nick's wording ("after a patient's first prone session ... re-proned = credit") reads as a re-proning model limited to patients proned at least once. Which does he mean?
+2. **SUP eras.** The 2011-2021 and 2022-2025 models are the main SUP result; the all-years model goes to the supplement; the "from 2022" sensitivity is retired (it is the 2022-2025 model); admit year stays in each era model; SUP daily is split the same way. Agree?
+3. **Criteria-met-owner sensitivity.** The attending at the criteria-met gas owns every Time 0 row and keeps the credit even when the patient was proned before that gas. Agree?
+
+Also to tell him: the race table covers eight models (not six), the MOR figure has eight rows, and every sensitivity label names the model it refits.
+
 ## Still open, to read off the first real run
 
 1. **The shifted provider column.** *Casey confirmed 7 AM to 7 AM on 11/17.* Does `prov_npi_shifted` hold attendings only, have exactly one provider per hour and change at 07:00? The wrangler prints the check (share of shifts with more than one provider, provider changes by hour of day, rows per hour). If it is not 7 AM to 7 AM the attribution needs an event-hour fallback.
 2. **The 10-row attending minimum.** Dropped (Nick 11/13): every model keeps the base rule only. `prone_attending_counts_by_min_rows.csv` and `for_nick/attending_counts_by_min_rows_other_models.csv` still list how many attendings would stay at 2, 3, 5, 10 and 25 rows, for reference.
-3. **Time 0 covariate anchor.** Nick moved only the attribution to the criteria-met gas; the covariates, hospital and ICU type stay at the first qualifying gas (`PRONE_TIME0_COVARIATE_ANCHOR`). Raise it once the results are in.
+3. **Time 0 covariate anchor.** *Settled 11/24 (Nick #6): keep the covariates at the first qualifying gas.* Nick moved only the attribution to the criteria-met gas (`PRONE_TIME0_COVARIATE_ANCHOR`).
 4. **The procedural-location exclusion.** Dropped (it is not in Barker); `prone_flowchart_counts.csv` reports how many hospitalizations it would have removed.
 5. **Comfort care source for SBT.** `SBT_COMFORT_CODE_STATUS` is a list of substrings of `code_status_category` (and a hospice discharge within 48 h, or an expired discharge within 12 h): verify against the code-status values the wrangler prints at the SBT cell.
 6. **SBT credit for a patient resting on pressure support.** With the PS / PEEP limits dropped (Nick 11/10), a patient left on pressure support is credited every shift; `sbt_flowchart_counts.csv` reports how many credited shifts already had PS/CPAP running at the screen. No switch (Nick 11/11).

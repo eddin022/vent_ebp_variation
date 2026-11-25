@@ -14,6 +14,17 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] Attrition: drop-reason table, per-gas criteria counts, rule ladder (S0-S4), flow counts, before/after attending table for the base 25 rule (`base_rule_attending_before_after.csv`, real IDs for Nick); all of it, plus glucose counts, is collected in `output_to_box/for_nick/` with a `meaning` column per row and the manifest `FOR_NICK.txt` (`nick_outputs.py`, test `test_nick_outputs.py`), provider-table checks, hourly-table FiO2 unit check, waterfall forward-fill test.
 - [x] Tests: `tests/test_prone_phase1.py`, `test_prone_shifts.py`, `test_prone_audit.py`, `test_sbt_shifts.py`, `test_sup_shifts.py`, `test_invariants.py`, `test_oracle_shift_rows.py` / `test_oracle_sbt.py` / `test_oracle_time0.py` / `test_oracle_glucose.py` (naive independent re-implementations compared on random cohorts), `test_shift_table.py`, `test_covariates_anchor.py`, `test_glucose_view.py`, `test_waterfall_ffill.py`, `test_regression_helpers.R`, `test_docs_consistency.py`, `test_exports.py`, `test_decision_coverage.py`.
 
+## Done 11/24 (Nick's reply to the summary page; `meetings/261124.md`, `plans/261124.md`; tested on hand-built cases and the mini CLIF dry runs, not yet rerun on real data)
+
+- [x] Prone: three models, **Prone: Initial (Time 0) the primary**, Prone: Subsequent (shift rows), Prone: All (both); each its own attendings; the shift-only sensitivity is now Subsequent.
+- [x] Prone: the count of credited Time 0 rows proned before the criteria-met gas (by owner) and the criteria-met-owner sensitivity (`prone_*_a1`, its own imputation); the transfer exclusion on Initial too; the timeout and low-FiO2 rows' covariates at their own anchor (own imputations); the 157 rows without a shift row split by reason; the hospital from the shift row when the gas hour has none.
+- [x] SUP: two eras (2011-2021, 2022-2025) as the main result, all years in the supplement, "from 2022" retired, SUP daily split; by hospital = the rate-band table, no per-hospital fits.
+- [x] SBT: the 4-of-6 non-PS sensitivity (`sbt_screen_non_ps_hours`); `for_nick/sbt_race_counts.csv`; `for_nick/race_odds_ratios_all_models.csv` (eight models).
+- [x] Glucose: `hyper_first_controlled` ON, its diagnostics gate fixed (the 4 h rule); NNT "not meaningful" at MOR 1.00.
+- [x] Figures: one MOR figure with the eight primary rows; rates by admission year (raw and adjusted, per practice and one panel figure).
+- [x] Fixes: the manifest is rebuilt after the regressions; the 1,923 vs 1,972 attendings explained (either rule vs the new rule); the legacy Task 8 / 9 outputs go to `intermediate_outputs/` only; `methods_draft.md`.
+- [ ] Rerun on real data; then the next summary page for Nick with the three provisional questions (Subsequent population, SUP eras, criteria-met owner when proned before the gas).
+
 ## First site run (needs the real data)
 
 - [ ] Back up the 11/04 `LPV_final_data.parquet` and results before the rebuild overwrites them (tag `1b1594f`).
@@ -22,7 +33,7 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [ ] Hypoglycemia MOR (1.077 on 10/13, about 1.02 later): run `compare_lme4_fits.R` on `intermediate_outputs/hypo_data_for_refit.rds` under the old and the new lme4 / Matrix; pin the version in `r_requirements.yaml` (currently `r-lme4=1.1_37`).
 - [ ] SUP jump: read `sup_by_hospital_year.csv` to name the hospital; Nick's missing-data check is a rerun on the other data build (switch `config.json`).
 - [ ] Send Nick the SBT race OR (0.73 for Black patients on 11/12) from the rerun under the new screen rule, before anything is written.
-- [ ] Deferred (Casey 11/17, come back later): clifpy version from the run info, 1,923 vs 1,972 attendings, hyperglycemia funnel vs model rows, per-sample imputation runtime.
+- [ ] Deferred (Casey 11/17, come back later): clifpy version from the run info, hyperglycemia funnel vs model rows, per-sample imputation runtime. (1,923 vs 1,972 attendings: explained 11/24.)
 - [ ] Look at the real ARDS sensitivity: `t_enrollment` can equal the first prone time, so the enrollment shift can be prone by construction.
 
 ## Open (see `ask_nick.md`)
