@@ -317,16 +317,19 @@ check(sum(vapply(cells, function(c) c$type == "code" && !grepl("run_sensitivitie
 src_all2 <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
 check(!grepl("row skipped", src_all2, fixed = TRUE) && !grepl("FAILED, skipped", src_all2, fixed = TRUE), "no skip-and-continue paths left in the regression notebook")
 
-# ---- HTML tables are written as UTF-8 whatever the session encoding (the 261119 run on Windows wrote "kg/m²" as cp1252 byte B2 in a page with no charset) ----------------
+# ---- HTML tables are written as UTF-8 whatever the session encoding (the 261119 run on Windows wrote "kg/m" + superscript 2 as cp1252 byte B2 in a page with no charset) ----------------
 if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quietly = TRUE)) {
   ft <- new.env(); suppressPackageStartupMessages({ library(gt); library(dplyr) })
   quiet(eval(parse(text = cell_with("create_fe_table <- function(")), envir = ft))
-  lab <- iconv("BMI (per 5 kg/m²)", "UTF-8", "latin1")          # how a non-UTF-8 Windows session holds the label
+  # "\u00b2" (superscript 2) as an escape, never a literal: Rscript reads this file in the native code page, and on a cp1252 Windows session a literal "²" in
+  # the source becomes two characters, so the search below could never match (11/24 Windows run)
+  sq <- "\u00b2"
+  lab <- iconv(paste0("BMI (per 5 kg/m", sq, ")"), "UTF-8", "latin1")          # how a non-UTF-8 Windows session holds the label
   out <- tempfile(fileext = ".html")
   quiet(ft$create_fe_table(data.frame(Term = "bmi", OR = 1.1, Lower_CI = 1, Upper_CI = 1.2, P_value = 0.04), "t", output_file = out, term_map = c(bmi = lab)))
   raw <- readBin(out, "raw", file.size(out))
   txt <- rawToChar(raw); Encoding(txt) <- "UTF-8"
-  check(validUTF8(txt) && grepl("kg/m²", txt, fixed = TRUE) && grepl('<meta charset="utf-8">', txt, fixed = TRUE),
+  check(validUTF8(txt) && grepl(paste0("kg/m", sq), txt, fixed = TRUE) && grepl('<meta charset="utf-8">', txt, fixed = TRUE),
         "create_fe_table writes UTF-8 bytes and declares the charset")
   check(grepl("enc2utf8(html_content), output_file, useBytes = TRUE", cell_with("HTML summary saved to"), fixed = TRUE), "the comprehensive summary is written as UTF-8 bytes too")
 } else cat("(UTF-8 table check skipped: gt not installed)\n")
