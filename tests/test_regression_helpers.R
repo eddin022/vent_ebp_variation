@@ -1,5 +1,5 @@
 # R tests (plain Rscript + stopifnot; testthat is not installed). The notebook's OWN cells are extracted by marker and evaluated, so the notebook is what is tested.
-# Plan section 4A, Phase 8. Covers D13 (primary vs secondary prone sample), Q15 and Q23 (attending minimum, same attendings), Q19 (prone_phase in the primary formula only),
+# Plan section 4A, Phase 8. Covers D13 (the Prone vs the Time 0 only sample), Q15 and Q23 (attending minimum, same attendings), Q19 (prone_phase in the Prone model formula only),
 # M2 (SF ratio imputed, loud row-count check), M6 (prone BMI cap and /5), Q11 (SUP covariates), Q28 (glucose eligibility), the parquet contract (required_cols).
 # Run: Rscript tests/test_regression_helpers.R
 suppressPackageStartupMessages({library(jsonlite); library(dplyr); library(lme4); library(future); library(future.apply); library(mitml)})
@@ -25,21 +25,21 @@ check("sf_ratio" %in% env$vars_for_impute, "sf_ratio is imputed in the shared im
 check(all(c("prone_phase", "sup_daily", "sup", "prone_credit", "sbt_performed") %in% env$factor_vars), "the outcome / phase columns are factors")
 check(env$MIN_PROVIDER_OPPORTUNITY_DAYS == 1, "the per-model attending minimum is dropped (Nick 11/13): 1 row of the model's own opportunity")
 check("covid" %in% env$factor_vars, "covid is a factor (term covidTRUE)")
-check(env$PRONE_PRIMARY_SAMPLE == "pooled", "the primary prone sample is the pooled Time 0 + shift sample")
+check(env$PRONE_PRIMARY_SAMPLE == "pooled", "the Prone model sample is the pooled Time 0 + shift sample")
 
 # ---- model formulas: row type only in the primary prone model (Q19) ---------------------------------------------------------------------------------------------------------
 prim <- cell_with('model_name                <- "Prone Model"')
 sec  <- cell_with('model_name                <- "Prone Model (Time 0 only, Barker replication)"')
 pe <- new.env(); pe$output_box_path <- "out"; eval(parse(text = prim), envir = pe)
 se <- new.env(); se$output_box_path <- "out"; eval(parse(text = sec),  envir = se)
-check("prone_phase" %in% pe$explanatory_vars && !("prone_phase" %in% se$explanatory_vars), "prone_phase is a fixed effect in the primary prone model only")
+check("prone_phase" %in% pe$explanatory_vars && !("prone_phase" %in% se$explanatory_vars), "prone_phase is a fixed effect in the Prone model only")
 check("sf_ratio" %in% pe$explanatory_vars && "sf_ratio" %in% se$explanatory_vars, "SF ratio is a covariate in both prone models")
 check(pe$outcome == "prone_credit" && se$outcome == "prone_credit" && pe$random_effect == "prov_npi_shifted", "outcome and random effect")
-check(grepl("prone_time0", se$fe_table_file) && !grepl("prone_time0", pe$fe_table_file), "the secondary model writes its own files")
+check(grepl("prone_time0", se$fe_table_file) && !grepl("prone_time0", pe$fe_table_file), "the Time 0 only model writes its own files")
 check("Row type: Time 0" %in% pe$prone_reference_rows && !("Row type: Time 0" %in% se$prone_reference_rows), "reference row of the row type factor")
 
 # ---- prone samples (D13, Q15, Q23) ----------------------------------------------------------------------------------------------------------------------------------------
-quiet(eval(parse(text = sub("# PRIMARY: Time 0 \\+ shift rows.*$", "", cell_with("build_prone_dataset <- function"))), envir = env))
+quiet(eval(parse(text = sub("# PRONE MODEL: Time 0 \\+ shift rows.*$", "", cell_with("build_prone_dataset <- function"))), envir = env))
 mk <- function(provider, phase, n, year = 2015, credit = FALSE) {
   data.frame(hospitalizations_joined_id = paste0(provider, phase, seq_len(n)), mdm_link_id = paste0("pt", provider, phase, seq_len(n)),
              prone_provider = provider, prone_phase = phase, prone_opportunity = TRUE, prone_opportunity_inherit = TRUE,
@@ -47,7 +47,7 @@ mk <- function(provider, phase, n, year = 2015, credit = FALSE) {
 }
 toy <- bind_rows(mk("A", "time0", 6), mk("A", "shift", 4),            # A: 10 rows: kept
                  mk("B", "time0", 5), mk("B", "shift", 4),            # B: 9 rows: dropped by the minimum
-                 mk("C", "time0", 2), mk("C", "shift", 9),            # C: 11 rows: kept in the primary; only 2 Time 0 rows but the SAME attendings in the secondary
+                 mk("C", "time0", 2), mk("C", "shift", 9),            # C: 11 rows: kept in the Prone model; only 2 Time 0 rows but the SAME attendings in the Time 0 only model
                  mk("A", "time0", 3, year = 2013),                    # before the 2014 year floor
                  mutate(mk("D", "time0", 12), prone_opportunity = FALSE))   # not an opportunity
 toy$prone_credit <- factor(toy$prone_credit, levels = c(FALSE, TRUE)); toy$prone_phase <- factor(toy$prone_phase); toy$admit_year <- factor(toy$admit_year)
@@ -62,7 +62,7 @@ pooled <- env$build_prone_dataset(toy, "pooled")
 check(setequal(unique(as.character(pooled$prov_npi_shifted)), c("A", "C")) && nrow(pooled) == 21, "minimum 10 (the kept code path): attendings with >= 10 rows (Time 0 and shift rows each count), year floor, opportunities only")
 check(levels(pooled$prone_phase)[1] == "time0", "Time 0 is the reference level of the row type")
 t0 <- env$build_prone_dataset(toy, "time0")
-check(setequal(unique(as.character(t0$prov_npi_shifted)), c("A", "C")) && nrow(t0) == 8 && all(t0$prone_phase == "time0"), "secondary: Time 0 rows only, the SAME attendings as the primary (C has only 2 Time 0 rows)")
+check(setequal(unique(as.character(t0$prov_npi_shifted)), c("A", "C")) && nrow(t0) == 8 && all(t0$prone_phase == "time0"), "Time 0 only: Time 0 rows only, the SAME attendings as the Prone model (C has only 2 Time 0 rows)")
 sh <- env$build_prone_dataset(toy, "shift")
 check(nrow(sh) == 0 || all(sh$prone_phase == "shift"), "shift sample holds shift rows only")
 check(length(env$.attendings_with_min_rows(env$.prone_rows(toy, "prone_opportunity"), 10)) == 2, "attending counting helper")
@@ -252,5 +252,19 @@ check(sum(vapply(cells, function(c) c$type == "code" && !grepl("run_sensitivitie
       "report_failure is used by the per-hospital SUP defs only")
 src_all2 <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
 check(!grepl("row skipped", src_all2, fixed = TRUE) && !grepl("FAILED, skipped", src_all2, fixed = TRUE), "no skip-and-continue paths left in the regression notebook")
+
+# ---- HTML tables are written as UTF-8 whatever the session encoding (the 261119 run on Windows wrote "kg/m²" as cp1252 byte B2 in a page with no charset) ----------------
+if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quietly = TRUE)) {
+  ft <- new.env(); suppressPackageStartupMessages({ library(gt); library(dplyr) })
+  quiet(eval(parse(text = cell_with("create_fe_table <- function(")), envir = ft))
+  lab <- iconv("BMI (per 5 kg/m²)", "UTF-8", "latin1")          # how a non-UTF-8 Windows session holds the label
+  out <- tempfile(fileext = ".html")
+  quiet(ft$create_fe_table(data.frame(Term = "bmi", OR = 1.1, Lower_CI = 1, Upper_CI = 1.2, P_value = 0.04), "t", output_file = out, term_map = c(bmi = lab)))
+  raw <- readBin(out, "raw", file.size(out))
+  txt <- rawToChar(raw); Encoding(txt) <- "UTF-8"
+  check(validUTF8(txt) && grepl("kg/m²", txt, fixed = TRUE) && grepl('<meta charset="utf-8">', txt, fixed = TRUE),
+        "create_fe_table writes UTF-8 bytes and declares the charset")
+  check(grepl("enc2utf8(html_content), output_file, useBytes = TRUE", cell_with("HTML summary saved to"), fixed = TRUE), "the comprehensive summary is written as UTF-8 bytes too")
+} else cat("(UTF-8 table check skipped: gt not installed)\n")
 
 cat(sprintf("%d R checks passed\n", n_pass))

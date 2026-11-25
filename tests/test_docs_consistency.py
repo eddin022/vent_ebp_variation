@@ -41,6 +41,13 @@ def test_regression_constants_exist_with_the_documented_defaults():
         got = const('vent_ebp_regressions.ipynb', name)
         assert got is not None and got.split()[0] == want, f'{name}: documented {want}, code {got}'
 
+def test_the_attending_minimum_is_the_same_everywhere():
+    # the 261119 run: Nick 11/13 dropped the 10-row rule in the models, but the prone Table 1 and the diagnostics funnel still used 10
+    import ebp_diagnostics
+    model = const('vent_ebp_regressions.ipynb', 'MIN_PROVIDER_OPPORTUNITY_DAYS').split()[0]
+    assert const('vent_ebp_wrangler.ipynb', 'PRONE_MIN_PROVIDER_DAYS').split()[0] == model, 'wrangler PRONE_MIN_PROVIDER_DAYS (prone Table 1) != the model minimum'
+    assert str(ebp_diagnostics.MIN_PROVIDER_DAYS) == model, 'ebp_diagnostics.MIN_PROVIDER_DAYS (funnel) != the model minimum'
+
 def test_the_sensitivity_gate_is_a_plain_switch():
     got = const('vent_ebp_regressions.ipynb', 'run_sensitivity_analyses')     # a run switch, not a rule: either value is valid (Casey turns it on for a run)
     assert got is not None and got.split()[0] in ('TRUE', 'FALSE'), got

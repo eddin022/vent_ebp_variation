@@ -37,8 +37,8 @@ MIN_PROVIDERS_QUANTILES = 20  # providers required before provider-level quantil
 QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
 
 # Mirrors the model filters in vent_ebp_regressions.ipynb so the funnel predicts the model sample sizes.
-# Keep in sync with min_provider_days / min_admit_year there.
-MIN_PROVIDER_DAYS = 10
+# Keep in sync with min_provider_days / min_admit_year there (tests/test_docs_consistency.py checks MIN_PROVIDER_DAYS; Nick 11/13 dropped the 10-row rule).
+MIN_PROVIDER_DAYS = 1
 PRONE_MIN_ADMIT_YEAR = 2014
 PRONE_PF_MAX = 150            # PF <= 150, inclusive (Barker; matches PRONE_PF_MAX in the wrangler)
 PRONE_FIO2_MIN = 0.6
@@ -200,7 +200,7 @@ def ebp_definitions(df):
         return build
 
     def _prone(extra=None, phase=None):
-        # Primary prone model = Time 0 rows plus shift rows; secondary = Time 0 rows only (Barker replication). The model outcome is prone_credit and the
+        # Prone model = Time 0 rows plus shift rows; Time 0 only model = Time 0 rows only (Barker replication). The model outcome is prone_credit and the
         # attending is prone_provider (the credited attending, or the shift's provider for a ding).
         flag = _bool(df['prone_credit'])
         gate = _bool(df['prone_opportunity'])
@@ -239,9 +239,9 @@ def ebp_definitions(df):
         ['hypoglycemia', 'glucose_n_readings', 'glucose_shift_eligible'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
     add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading in the shift and >= 4 h on the ventilator)',
         ['hyperglycemia', 'glucose_n_readings', 'glucose_shift_eligible'], glucose('hyperglycemia', 'hyperglycemia_avoided'))
-    add('prone', f'Prone, PRIMARY: Time 0 row + shift rows (Time 0: Barker windows, PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; admit year>={PRONE_MIN_ADMIT_YEAR})',
+    add('prone', f'Prone: Time 0 row + shift rows (Time 0: Barker windows, PF<={PRONE_PF_MAX}, FiO2>={PRONE_FIO2_MIN}, PEEP>={PRONE_PEEP_MIN}; admit year>={PRONE_MIN_ADMIT_YEAR})',
         ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone)
-    add('prone_time0', 'Prone, SECONDARY: Time 0 rows only (Barker replication, one row per patient)',
+    add('prone_time0', 'Prone, Time 0 only: Time 0 rows only (Barker replication, one row per patient)',
         ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone_time0)
     add('prone_shift', 'Prone sensitivity: shift-phase rows only',
         ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone_shift)

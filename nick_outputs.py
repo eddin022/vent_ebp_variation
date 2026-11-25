@@ -64,7 +64,7 @@ PRONE_FLOW = {
     'model_rows_time0': 'Opportunity rows (all years) that are Time 0 rows.',
     'model_rows_shift': 'Opportunity rows (all years) that are shift rows.',
     'model_hospitalizations': 'Distinct hospitalizations with a prone opportunity row (all years).',
-    'opportunity_rows_admit_2014_on': 'Opportunity rows from admissions in 2014 or later: the rows the primary prone model starts from (before the regression notebook drops rows missing an attending).',
+    'opportunity_rows_admit_2014_on': 'Opportunity rows from admissions in 2014 or later: the rows the Prone model starts from (before the regression notebook drops rows missing an attending).',
     'opportunity_rows_admit_2014_on_credited': 'Of those (2014 on), credited rows.',
     'opportunity_rows_admit_2014_on_time0': 'Of those (2014 on), Time 0 rows (the Barker replication sample).',
     'time0_rows_arrived_ventilated_transfer': 'Nick 11/13: Time 0 rows (all years) of transfers admitted already ventilated (outside-hospital or facility admission, first IMV record at most 2 h after admission).',

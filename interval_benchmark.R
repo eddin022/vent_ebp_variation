@@ -3,7 +3,7 @@
 # attending SD is closest to the median of the m fits. NOT part of the pipeline: run it by hand in the regression notebook's session, after the models are fit:
 #
 #   source("interval_benchmark.R")
-#   run_interval_benchmark(list("Prone, Time 0 only" = prone_time0_model, "Prone, primary" = prone_model))      # about 75 minutes on the 11/12 data
+#   run_interval_benchmark(list("Prone, Time 0 only" = prone_time0_model, "Prone" = prone_model))      # about 75 minutes on the 11/12 data
 #   run_interval_benchmark(list("Hyperglycemia" = hyper_model), timeout_min = 420)                              # about 5 hours (overnight, optional)
 #
 # lme4's profile cannot be capped from inside R (setTimeLimit is caught by lme4's own loop), so each slow profile runs in a separate Rscript process that
