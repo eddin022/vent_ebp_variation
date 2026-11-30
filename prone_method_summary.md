@@ -1,6 +1,6 @@
 # Prone positioning provider variation: methods summary
 
-Summary of what the code does (`vent_ebp_wrangler.ipynb` "Prone positioning on shifts", `prone_day.py`, `prone_shift.py`, `vent_ebp_regressions.ipynb` "Prone: Initial", "Prone: Subsequent" and "Prone: All"). Adapted from Barker et al., CHEST Crit Care 2025;3(3):100158 (benchmark and differences: `proning_methods.md`). Keep this file in sync with the code. **Nothing here has been run on real data.**
+Summary of what the code does (`vent_ebp_wrangler.ipynb` "Prone positioning on shifts", `prone_day.py`, `prone_shift.py`, `vent_ebp_regressions.ipynb` "Prone: Initial", "Prone: Subsequent" and "Prone: All"). Adapted from Barker et al., CHEST Crit Care 2025;3(3):100158 (benchmark and differences: `proning_methods.md`). Keep this file in sync with the code. First real-data runs 11/19 and 11/25 (`output_to_box/261119/`, `261125/`).
 
 ## Study design and data
 
@@ -16,7 +16,7 @@ An arterial PaO2 is paired with the hourly ventilator row of the draw hour: PaO2
 
 ## Time 0 (Barker's windows)
 
-A patient enters with sustained hypoxemia (a qualifying gas 0-36 h and another 36-72 h after intubation) or nonsustained hypoxemia (one qualifying gas 0-72 h and proned within 24 h of it; any prone record in that window counts, including already prone). The Time 0 row is attributed to the attending at the hour of the gas where the criteria are met. Outcome: proned within 72 h of intubation or 24 h of meeting criteria, whichever is later; credit goes to the attending at the first prone start (a different attending who proned the patient owns the row and the credit; a sensitivity gives every row and its credit to the criteria-met attending instead). A procedural location in the 48 h before the first gas is flagged and counted but does not exclude.
+A patient enters with sustained hypoxemia (a qualifying gas 0-36 h and another 36-72 h after intubation) or nonsustained hypoxemia (one qualifying gas 0-72 h and proned within 24 h of it; any prone record in that window counts, including already prone). The Time 0 row is attributed to the attending at the hour of the gas where the criteria are met. Outcome: proned within 72 h of intubation or 24 h of meeting criteria, whichever is later; credit goes to the attending at the first prone start (a different attending who proned the patient owns the row and the credit, also when the prone session started before the criteria were met; a sensitivity gives every row and its credit to the criteria-met attending instead). A procedural location in the 48 h before the first gas is flagged and counted but does not exclude.
 
 ## Shift phase
 

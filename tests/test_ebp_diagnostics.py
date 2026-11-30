@@ -13,6 +13,7 @@ def _df():
         glucose_shift_eligible=[True, True, False, True, True],          # row 2 has a reading but under 4 h on the ventilator
         on_or_after_first_glucose_le180=[True, True, True, True, False],
         hypoglycemia=False, sup=[True, False, True, True, False], sup_row=[True, True, True, False, True], sup_provider='A',
+        sup_daily=[False, True, True, False, True], sup_daily_eligible=[True, False, True, True, True],
         admit_year=[2015, 2021, 2022, 2023, 2025],
         prone_credit=False, prone_opportunity=[True, True, True, False, True], prone_phase=['time0', 'shift', 'time0', 'shift', 'shift'], prone_provider='A'))
 
@@ -30,6 +31,15 @@ def test_sup_eras_split_the_all_years_sample_at_2022():
     allg, e, l = defs['sup']['gate'], defs['sup_2011_2021']['gate'], defs['sup_2022_2025']['gate']
     assert e.tolist() == [True, True, False, False, False] and l.tolist() == [False, False, True, False, True]
     assert ((e | l) == allg).all() and not (e & l).any()
+
+
+
+def test_sup_daily_eras_are_the_primary_sup_samples():
+    # 11/25 (Casey; plan 261125 B1): the daily model after hour 48, split at SUP_ERA_SPLIT_YEAR
+    defs, _ = ebpd.ebp_definitions(_df())
+    allg, e, l = defs['sup_daily_after_48']['gate'], defs['sup_daily_2011_2021']['gate'], defs['sup_daily_2022_2025']['gate']
+    assert e.tolist() == [True, False, False, False, False] and l.tolist() == [False, False, True, True, True]
+    assert ((e | l) == allg).all() and not (e & l).any() and defs['sup_daily_2011_2021']['modeled_name'] == 'sup_daily'
 
 
 def test_the_three_prone_samples():

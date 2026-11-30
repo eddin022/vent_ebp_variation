@@ -132,6 +132,28 @@ def test_fio2_unit_check_flags_percent():
     assert pa.fio2_unit_check([1.5, 1.5])[0] and not pa.fio2_unit_check([1.51, 1.6])[0]
     assert pa.fio2_unit_check([])[0]
 
+# ------------------------------------------------------------------ prone rows with no shift row (plan 261125 A3)
+def test_unlinked_reasons_one_case_per_bucket():
+    T = lambda s: pd.Timestamp(s)
+    # each hospitalization has one unlinked Time 0 row, keyed to the shift starting 2020-03-03 07:00 (date 03-03)
+    ids = ['tr', 'ec', 'ed', 'age', 'hosp', 'prov', 'early', 'other']
+    unl = pd.DataFrame(dict(hospitalizations_joined_id=ids, date=T('2020-03-03')))
+    trach = pd.DataFrame(dict(hospitalizations_joined_id=['tr', 'other'], trach_first_dttm=[T('2020-03-03 06:30'), T('2020-03-05 08:00')]))
+    # 'tr': first trach 03-03 06:30 belongs to the 03-02 shift, which is at or before 03-03 -> trach; 'other': trach two shifts later -> not trach
+    ecmo = pd.DataFrame(dict(hospitalizations_joined_id=['ec'], ecmo_first_dttm=[T('2020-03-03 07:00')]))
+    # every id except 'ed' has an ICU IMV hour in the 03-03 shift; 'ed' has one only at 03-04 07:00 (the next shift): the gas was paired across 07:00
+    icu = pd.DataFrame(dict(hospitalizations_joined_id=[i for i in ids if i != 'ed'] + ['ed'],
+                            hour_ts=[T('2020-03-03 10:00')] * 7 + [T('2020-03-04 07:00')]))
+    pre = pd.DataFrame(dict(hospitalizations_joined_id=['age', 'hosp', 'prov', 'other', 'tr', 'ec'], date=T('2020-03-03'),
+                            age=[17, 50, 50, 50, 50, 50], hospital_id=['H1', 'delete', 'H1', 'H1', 'H1', 'H1'], prov_npi_shifted=['A', 'A', 'None', 'A', 'A', 'A']))
+    # 'early' is not in the pre-exclusion table although it has an ICU IMV hour -> removed earlier; 'other' passes every filter -> other (should not happen)
+    out = pa.unlinked_reasons(unl, trach, ecmo, pre, icu, start_hour=7)
+    assert dict(zip(ids, out)) == {'tr': 'trach_shift_or_later', 'ec': 'ecmo_shift_or_later', 'ed': 'no_icu_imv_hour_in_shift', 'age': 'age_under_18',
+                                   'hosp': 'hospital_unmapped_or_deleted', 'prov': 'no_attending', 'early': 'shift_removed_earlier', 'other': 'other_shift_missing'}
+    assert set(out) <= set(pa.UNLINKED_REASONS)
+    empty = pa.unlinked_reasons(unl.iloc[:0], trach, ecmo, pre, icu)
+    assert len(empty) == 0
+
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     for f in fns:

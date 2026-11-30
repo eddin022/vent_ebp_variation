@@ -86,6 +86,11 @@ sup_env <- new.env(); sup_env$MIN_PROVIDER_OPPORTUNITY_DAYS <- 10   # the kept c
 mks <- function(prov, n, row = TRUE) data.frame(hospitalizations_joined_id = paste0(prov, row, seq_len(n)), mdm_link_id = paste0("p", prov, row, seq_len(n)), sup_row = row, sup_provider = prov,
                                                 prov_npi_shifted = "SHIFT_PROVIDER", sup = TRUE, admit_year = factor(2015), stringsAsFactors = FALSE)
 sup_env$completed_sup_list <- list(bind_rows(mks("A", 10), mks("B", 9), mks("A", 5, row = FALSE)))
+helpers_src <- sub("# Complementary small-cell suppression.*$", "", sub("^.*(subset_datasets <- function)", "\\1", cell_with("pool_sparse_levels <- function(")))
+mkd <- function(prov, n, year) data.frame(hospitalizations_joined_id = paste0("d", prov, year, seq_len(n)), prov_npi_shifted = prov, sup_daily = TRUE, admit_year = year,
+                                          stringsAsFactors = FALSE)
+sup_env$completed_sup_daily_list <- list(bind_rows(mkd("X", 3, 2015), mkd("Y", 2, 2023)))
+eval(parse(text = helpers_src), envir = sup_env)
 quiet(eval(parse(text = cell_with("sup_filter <- list(")), envir = sup_env))
 sd1 <- sup_env$sup_data[[1]]
 check(setequal(as.character(unique(sd1$prov_npi_shifted)), "A") && nrow(sd1) == 10, "SUP: sup_row rows only, the attending is sup_provider (not the shift provider), >= 10 rows")
@@ -94,7 +99,14 @@ sup_env2 <- new.env(); sup_env2$MIN_PROVIDER_OPPORTUNITY_DAYS <- 3
 .y <- function(d, y) { d$admit_year <- y; d }
 sup_env2$completed_sup_list <- list(bind_rows(.y(mks("A", 4), 2015), .y(mks("B", 2), 2015), .y(mks("B", 3), 2023), .y(mks("C", 5), 2021)))
 sup_env2$completed_sup_list[[1]]$admit_year <- factor(sup_env2$completed_sup_list[[1]]$admit_year)
+sup_env2$completed_sup_daily_list <- list(bind_rows(mkd("X", 4, 2015), mkd("Y", 2, 2015), mkd("Y", 3, 2022), mkd("Z", 6, 2025)))
+sup_env2$completed_sup_daily_list[[1]]$admit_year <- factor(sup_env2$completed_sup_daily_list[[1]]$admit_year)
+eval(parse(text = helpers_src), envir = sup_env2)
 quiet(eval(parse(text = cell_with("sup_filter <- list(")), envir = sup_env2))
+de1 <- sup_env2$sup_daily_early_data[[1]]; dl1 <- sup_env2$sup_daily_late_data[[1]]
+check(setequal(as.character(unique(de1$prov_npi_shifted)), "X") && setequal(as.character(unique(dl1$prov_npi_shifted)), c("Y", "Z")) &&
+      all(as.integer(as.character(dl1$admit_year)) >= 2022) && levels(dl1$admit_year)[1] == "2022",
+      "SUP daily (primary, 11/25): the shift attending, eras split at 2022, each era with its own attending minimum (Y: 2 early shifts dropped, 3 late kept)")
 e1 <- sup_env2$sup_early_data[[1]]; l1 <- sup_env2$sup_late_data[[1]]
 check(sup_env2$SUP_ERA_SPLIT_YEAR == 2022 && all(as.integer(as.character(e1$admit_year)) < 2022) && all(as.integer(as.character(l1$admit_year)) >= 2022), "SUP eras split at 2022")
 check(setequal(as.character(unique(e1$prov_npi_shifted)), c("A", "C")) && setequal(as.character(unique(l1$prov_npi_shifted)), "B") && nrow(sup_env2$sup_data[[1]]) == 14,
@@ -163,7 +175,7 @@ src_all <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", 
 check(!grepl("completed_data_list", src_all, fixed = TRUE), "the shared imputation is gone from the notebook")
 for (smp in c("completed_sbt_list <- impute_sample(sbt_pre, vars_for_impute, \"sbt_performed\"", "impute_sample(glucose_pre, vars_for_impute, \"hypoglycemia_avoided\"",
               "impute_sample(glucose_pre, vars_for_impute, \"hyperglycemia_avoided\"", "impute_sample(prone_pre, prone_vars_for_impute, \"prone_credit\"",
-              "impute_sample(sup_pre, sup_vars_for_impute, \"sup\"", "\"sup_daily\", \"SUP daily sample\""))
+              "impute_sample(sup_pre, sup_vars_for_impute, \"sup\"", "\"sup_daily\", \"SUP daily sample\")"))
   check(grepl(smp, src_all, fixed = TRUE), paste("each sample is imputed with its own outcome:", smp))
 
 # ---- summarize_model: pooled-SD point, profile interval, NNT as computed (plans/261116.md Phase 3) --------------------------------------------------------------------------------
@@ -208,9 +220,10 @@ check(grepl("profile-likelihood", h, fixed = TRUE) && !grepl("Wald", h, fixed = 
 # ---- sensitivity switches (Nick 11/13 named ON; everything else OFF, Casey 11/17) ------------------------------------------------------------------------------------------------
 sw <- new.env(); quiet(eval(parse(text = cell_with("run_sensitivity_analyses <- ")), envir = sw))
 on <- names(sw$SENS)[sw$SENS]
-check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_by_hospital", "sup_daily", "prone_a1_owner", "sbt_nonps4", "hyper_first_controlled")),
-      paste("switches ON (Nick 11/13 and 11/24):", paste(on, collapse = ", ")))
-check(!any(c("sup_from_2022", "prone_shift_only") %in% names(sw$SENS)), "retired 11/24: from 2022 is the SUP: 2022-2025 model, shift only is Prone: Subsequent")
+check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_by_hospital", "sup_pooled_levels", "prone_a1_owner", "sbt_nonps4", "hyper_first_controlled")),
+      paste("switches ON (Nick 11/13, 11/24 and 11/25):", paste(on, collapse = ", ")))
+check(!any(c("sup_from_2022", "prone_shift_only", "sup_daily") %in% names(sw$SENS)),
+      "retired: from 2022 (11/24, the 2022-2025 era), shift only (11/24, Prone: Subsequent), SUP daily (11/25, now the primary SUP model)")
 sw$run_sensitivity_analyses <- FALSE
 check(!sw$sens_on("prone_t48"), "with the gate off nothing runs (Stage A)")
 sw$run_sensitivity_analyses <- TRUE
@@ -219,7 +232,8 @@ for (k in names(sw$SENS)) check(grepl(sprintf('sens_on("%s")', k), src_all, fixe
 check(!grepl("if (run_sensitivity_analyses)", src_all, fixed = TRUE), "no block bypasses its switch")
 
 # ---- covid is in every model's adjustment set ---------------------------------------------------------------------------------------------------------------------------------
-for (mn in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SBT Model", "SUP: 2011-2021", "SUP: 2022-2025", "SUP: All years (supplement)",
+for (mn in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SBT Model", "SUP daily: 2011-2021", "SUP daily: 2022-2025", "SUP by hour 48: 2011-2021 (supplement)",
+            "SUP by hour 48: 2022-2025 (supplement)", "SUP by hour 48: all years (supplement)",
             "Hypoglycemia Avoidance Model", "Hyperglycemia Avoidance Model")) {
   ce <- new.env(); ce$output_box_path <- "out"; quiet(eval(parse(text = cell_with(sprintf('model_name                <- "%s"', mn))), envir = ce))
   check("covid" %in% ce$explanatory_vars, paste("covid is a covariate in", mn))
@@ -270,7 +284,7 @@ rs$fail <- FALSE
 quiet(rs$run_sensitivities(list(list(label = "SUP sensitivity: hospital H2 only", data = mkd("H2"), re = "prov_npi_shifted", drop_single_level = TRUE, report_failure = TRUE)), c("age", "hospital_id"), "y"))
 check(length(rs$model_summaries) == 1 && nrow(rs$sensitivity_failures) == 1, "report_failure: a fit that works is summarized as usual")
 # ---- SUP by hospital (Nick 11/24): the table with rate bands only, no per-hospital fits --------------------------------------------------------------------------------------
-sup_cell <- cell_with("# SUP sensitivities. Run here")
+sup_cell <- cell_with("# SUP by hour 48 tables. Since 11/25")
 check(!grepl("SUP_HOSPITAL_MIN", sup_cell, fixed = TRUE) && !grepl("report_failure = TRUE", sup_cell, fixed = TRUE) && !grepl("hospital %s only", sup_cell, fixed = TRUE),
       "no per-hospital SUP fits")
 rb_env <- new.env()
@@ -308,8 +322,19 @@ check(grepl('impute_sample(prone_a1_pre, prone_vars_for_impute, "prone_credit"',
 check(grepl('.prone_state_variant("t48")', src_all, fixed = TRUE) && grepl('.prone_state_variant("lowfio2")', src_all, fixed = TRUE), "the state variants use their own covariates and imputation")
 check(grepl("race_odds_ratios_all_models.csv", src_all, fixed = TRUE) && grepl("rates_by_year_all.png", src_all, fixed = TRUE), "the race table and the rates-by-year figures are written")
 fig_cell <- cell_with("summary_figure_labels <- list(")
-for (mn in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SUP: 2011-2021", "SUP: 2022-2025")) check(grepl(sprintf('"%s"', mn), fig_cell, fixed = TRUE), paste("on the MOR figure:", mn))
-check(!grepl('"SUP: All years (supplement)" *=', fig_cell), "the all-years SUP model is not on the MOR figure")
+fig_lab <- new.env(); fig_lab$prone_initial_re <- fig_lab$prone_subsequent_re <- fig_lab$prone_all_re <- fig_lab$sbt_re <- fig_lab$sup_daily_early_re <- fig_lab$sup_daily_late_re <- 1
+fig_lab$hypo_re <- fig_lab$hyper_re <- 1
+eval(parse(text = sub("summary_figure <- create_summary_figure\\(.*$", "", sub("^.*(summary_figure_labels <- list\\()", "\\1", fig_cell))), envir = fig_lab)
+check(identical(names(fig_lab$summary_figure_labels), c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SBT Model", "SUP daily: 2011-2021", "SUP daily: 2022-2025",
+                                                         "Hyperglycemia Avoidance Model", "Hypoglycemia Avoidance Model")),
+      paste("the MOR figure has the eight primary models, grouped by practice (11/25):", paste(names(fig_lab$summary_figure_labels), collapse = " | ")))
+check(identical(names(fig_lab$summary_figure_labels), names(fig_lab$summary_figure_effects)), "labels and attending effects name the same models")
+check(!grepl('"SUP by hour 48[^"]*" *= *"Stress', fig_cell) && grepl("summary_figure_attending_variation_supplement.png", fig_cell, fixed = TRUE),
+      "the hour-48 SUP models are on the supplement figure only")
+check(grepl("d <- d[rev(seq_len(nrow(d))), ]", fig_cell, fixed = TRUE) && !grepl("d[order(d$mor), ]", fig_cell, fixed = TRUE), "rows follow the label order, not the MOR")
+pm_cell <- cell_with("primary_models <- list(")
+check(grepl('"SUP daily: 2011-2021" *= list\\(fe = sup_daily_early_fe', pm_cell) && grepl('"SUP daily: 2022-2025" *= list\\(fe = sup_daily_late_fe', pm_cell) &&
+      !grepl("sup_early_fe|sup_late_fe", pm_cell), "the race table and rates by year use the daily SUP models (11/25)")
 check(sum(vapply(cells, function(c) c$type == "code" && !grepl("run_sensitivities <- function(", c$src, fixed = TRUE) && grepl("report_failure = TRUE", c$src, fixed = TRUE), logical(1))) == 0,
       "no def uses report_failure since the per-hospital SUP fits were dropped (Nick 11/24): every failed fit stops")
 check(sum(vapply(cells, function(c) c$type == "code" && !grepl("run_sensitivities <- function(", c$src, fixed = TRUE) && grepl("drop_single_level = TRUE", c$src, fixed = TRUE), logical(1))) == 0,
@@ -333,5 +358,61 @@ if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quie
         "create_fe_table writes UTF-8 bytes and declares the charset")
   check(grepl("enc2utf8(html_content), output_file, useBytes = TRUE", cell_with("HTML summary saved to"), fixed = TRUE), "the comprehensive summary is written as UTF-8 bytes too")
 } else cat("(UTF-8 table check skipped: gt not installed)\n")
+
+# ---- SUP daily is the primary SUP model (plan 261125 B1) ------------------------------------------------------------------------------------------------------------------------
+de <- spec_env("SUP daily: 2011-2021"); dl <- spec_env("SUP daily: 2022-2025"); he48 <- spec_env("SUP by hour 48: 2011-2021 (supplement)")
+check(de$outcome == "sup_daily" && dl$outcome == "sup_daily" && he48$outcome == "sup", "the daily SUP models use sup_daily; the hour-48 models sup")
+check(identical(de$explanatory_vars, he48$explanatory_vars) && identical(dl$explanatory_vars, he48$explanatory_vars), "the same adjustment set in every SUP model")
+check(grepl("sup_daily_early_model.html", de$fe_table_file, fixed = TRUE) && grepl("sup_daily_late_model.html", dl$fe_table_file, fixed = TRUE), "the daily models write their own files")
+check(grepl("subset_datasets(completed_sup_daily_list, function(d) d[.yr(d) < SUP_ERA_SPLIT_YEAR, ]", src_all, fixed = TRUE) &&
+      grepl("subset_datasets(completed_sup_daily_list, function(d) d[.yr(d) >= SUP_ERA_SPLIT_YEAR, ]", src_all, fixed = TRUE), "the two daily eras split at SUP_ERA_SPLIT_YEAR")
+pos <- function(m) which(vapply(cells, function(c) c$type == "code" && grepl(m, c$src, fixed = TRUE), logical(1)))[1]
+check(pos('model_name                <- "SUP daily: 2011-2021"') < pos('model_name                <- "SUP by hour 48: 2011-2021 (supplement)"'),
+      "the primary SUP sections come before the supplement ones")
+check(grepl("sup_daily_by_hospital_year.csv", src_all, fixed = TRUE) && grepl("rate_band(.dy$n, .dy$k, group = .dy$admit_year)", src_all, fixed = TRUE),
+      "the daily SUP by-hospital table uses the complementary rate bands")
+
+# ---- quasi-separation: "cannot calculate" (plan 261125 B2) -----------------------------------------------------------------------------------------------------------------------
+pf <- new.env(); quiet(eval(parse(text = cell_with("pool_fixed_effects <- function(model_obj,")), envir = pf))
+check(isTRUE(all.equal(pf$SEPARATION_LOG_OR_MAX, log(1000))) && pf$SEPARATION_SE_MAX == 10, "separation thresholds: |log OR| > log(1000) or SE > 10")
+check(identical(pf$flag_separation(c(log(1e6), 0.2, 0.1, NA, -log(2000)), c(1, 864, 0.3, NA, 1)), c(TRUE, TRUE, FALSE, FALSE, TRUE)),
+      "OR 1e6 flagged, SE 864 flagged, a normal term not, NA not, OR 1/2000 flagged")
+if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quietly = TRUE)) {
+  ft2 <- new.env(); suppressPackageStartupMessages({ library(gt); library(dplyr) })
+  quiet(eval(parse(text = cell_with("create_fe_table <- function(")), envir = ft2))
+  fe_toy <- data.frame(Term = c("hospital_idH4", "covidTRUE", "age"), OR = c(2.4e6, 3.1, 1.02), Lower_CI = c(0, 0.001, 1.01), Upper_CI = c(Inf, 9000, 1.03),
+                       P_value = c(0.99, 0.6, 0.01), SE_log = c(864, 64, 0.004), separation_flag = c(TRUE, TRUE, FALSE))
+  out2 <- tempfile(fileext = ".html")
+  quiet(ft2$create_fe_table(fe_toy, "t", output_file = out2, term_map = c(hospital_idH4 = "Hospital: H4", covidTRUE = "COVID", age = "Age")))
+  h2 <- paste(readLines(out2, encoding = "UTF-8"), collapse = "\n")
+  check(lengths(regmatches(h2, gregexpr("cannot calculate", h2, fixed = TRUE))) >= 2 && grepl("1.02 (1.01, 1.03)", h2, fixed = TRUE) && !grepl("2400000", h2, fixed = TRUE) &&
+        grepl("quasi-separation", h2, fixed = TRUE), "flagged terms print 'cannot calculate' with a footnote; the normal term prints its OR")
+  quiet(ft2$create_fe_table(fe_toy[3, 1:5], "t", output_file = out2))
+  check(!grepl("quasi-separation", paste(readLines(out2, encoding = "UTF-8"), collapse = "\n"), fixed = TRUE), "no footnote and no error without the flag column")
+}
+
+# ---- pooled sparse levels (plan 261125 B3) ----------------------------------------------------------------------------------------------------------------------------------------
+pe <- new.env(); quiet(eval(parse(text = sub("# Complementary small-cell suppression.*$", "", sub("^.*(subset_datasets <- function)", "\\1", cell_with("pool_sparse_levels <- function(")))), envir = pe))
+set.seed(5)
+mkp <- function() {
+  race <- factor(c(rep("White", 300), rep("Black", 200), rep("Asian", 5), rep("AIAN", 60)), levels = c("White", "Black", "Asian", "AIAN"))
+  hosp <- factor(c(rep("H1", 280), rep("H2", 200), rep("H3", 85)), levels = c("H1", "H2", "H3"))
+  y <- rbinom(565, 1, 0.6) == 1
+  y[race == "AIAN"] <- TRUE                                       # all credited: no outcome variation
+  y[hosp == "H1"][1:5] <- c(TRUE, FALSE, TRUE, FALSE, TRUE)
+  data.frame(race_category = race, hospital_id = hosp, icu_type = factor("Medical ICU"), covid = factor(ifelse(seq_len(565) <= 40, "TRUE", "FALSE")),
+             sup_daily = factor(y, levels = c(FALSE, TRUE)), prov_npi_shifted = factor(sample(letters, 565, TRUE)))
+}
+d1 <- mkp(); d1$sup_daily[d1$covid == "TRUE"] <- "TRUE"                 # COVID: every COVID row credited
+d2 <- d1; d2$sup_daily <- factor(sample(c(FALSE, TRUE), 565, TRUE), levels = c(FALSE, TRUE))   # another imputation (the decision is made on the first)
+pl <- pe$pool_sparse_levels(list(d1, d2), outcome = "sup_daily")
+check(identical(sort(pl$merged$level[pl$merged$variable == "race_category"]), c("AIAN", "Asian")) && !("White" %in% pl$merged$level),
+      "the 5-row and the all-credited race levels are pooled; the reference (White) is never pooled")
+check(identical(levels(pl$data[[1]]$race_category), c("White", "Black", "Pooled: sparse race levels")) && identical(levels(pl$data[[2]]$race_category), levels(pl$data[[1]]$race_category)),
+      "the reference stays first and the same mapping is applied to every imputed dataset")
+check(identical(pl$dropped_vars, "covid"), "COVID is dropped when one of its levels has no outcome variation")
+check(nrow(pl$merged[pl$merged$variable == "hospital_id", ]) == 0 && !("icu_type" %in% pl$merged$variable), "levels with enough rows and variation are kept; a one-level factor is left alone")
+check(all(pl$merged$reason[pl$merged$level == "Asian"] == "fewer than 50 rows") && all(pl$merged$reason[pl$merged$level == "AIAN"] == "no uncredited rows"), "the reason is recorded")
+check(grepl('sens_on("sup_pooled_levels")', src_all, fixed = TRUE) && grepl("sup_pooled_levels_merged.csv", src_all, fixed = TRUE), "the pooled sensitivity runs on its switch and writes the merged levels")
 
 cat(sprintf("%d R checks passed\n", n_pass))

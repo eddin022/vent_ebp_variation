@@ -4,13 +4,11 @@ Status 11/11: the redesign questions (plan `plans/261110_plan.md`, questions `pl
 
 **Where the numbers are:** `output_to_box/for_nick/` (manifest `FOR_NICK.txt` lists each file and the question it answers; the attending table there has real IDs, for Nick only).
 
-## To confirm in the next summary page (Casey's provisional answers to Nick's 11/24 reply; the code follows them)
+## To confirm in the final summary page (after the 11/25 meeting; `meetings/261125.md`, `plans/261125.md`)
 
-1. **Prone: Subsequent population.** Built as every shift row after the Time 0 window (or a late-onset entry), so a patient who should have been proned but never was still counts. Nick's wording ("after a patient's first prone session ... re-proned = credit") reads as a re-proning model limited to patients proned at least once. Which does he mean?
-2. **SUP eras.** The 2011-2021 and 2022-2025 models are the main SUP result; the all-years model goes to the supplement; the "from 2022" sensitivity is retired (it is the 2022-2025 model); admit year stays in each era model; SUP daily is split the same way. Agree?
-3. **Criteria-met-owner sensitivity.** The attending at the criteria-met gas owns every Time 0 row and keeps the credit even when the patient was proned before that gas. Agree?
+1. **SUP credit window (the supplement hour-48 models).** The 11/25 meeting summary said an attending gets SUP credit when SUP starts "within the first 24 hours". The code credits a given dose before hour 48 and dings the attending at hour 48 (Casey 11/25: keep 48 h, confirm with Nick). Since 11/25 this window only affects the supplement models; the primary SUP model is the daily model after hour 48.
 
-Also to tell him: the race table covers eight models (not six), the MOR figure has eight rows, and every sensitivity label names the model it refits.
+Settled 11/25: Prone: Subsequent = every shift row after the Time 0 window (Nick); SUP = the daily model after hour 48 in two eras as the primary, the hour-48 models in the supplement (Casey); the criteria-met-owner sensitivity stays as built and a preemptive prone keeps its Time 0 credit (Casey); the row-type term stays in Prone: All; the 48 h timeout is the priority prone sensitivity, not the primary.
 
 ## Still open, to read off the first real run
 

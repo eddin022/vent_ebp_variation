@@ -23,7 +23,19 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] Glucose: `hyper_first_controlled` ON, its diagnostics gate fixed (the 4 h rule); NNT "not meaningful" at MOR 1.00.
 - [x] Figures: one MOR figure with the eight primary rows; rates by admission year (raw and adjusted, per practice and one panel figure).
 - [x] Fixes: the manifest is rebuilt after the regressions; the 1,923 vs 1,972 attendings explained (either rule vs the new rule); the legacy Task 8 / 9 outputs go to `intermediate_outputs/` only; `methods_draft.md`.
-- [ ] Rerun on real data; then the next summary page for Nick with the three provisional questions (Subsequent population, SUP eras, criteria-met owner when proned before the gas).
+- [x] Rerun on real data (261125); summary page with the three questions (https://claude.ai/artifact/4caZJfnHYFJriV3b6Gm8j3); all three settled 11/25.
+
+## Done 11/25 (meeting with Nick, `meetings/261125.md`; wrap-up plan `plans/261125.md`; tested on hand-built cases and the mini CLIF dry runs, not yet rerun on real data)
+
+- [x] SUP: the daily model after hour 48 in two eras is the primary SUP result (own sections, the MOR figure, the race table, rates by year, diagnostics, flow counts per era, a daily by-hospital rate-band table); the hour-48 models are the supplement; the `sup_daily` switch retired.
+- [x] Quasi-separation: "cannot calculate" in the OR tables (|log OR| > log 1000 or SE > 10), left out of the forest plots, flagged in the race table.
+- [x] Pooled-sparse-levels sensitivity on both SUP daily eras (`sup_pooled_levels`, `pool_sparse_levels`), merged levels in `for_nick/sup_pooled_levels_merged.csv`.
+- [x] The prone rows without a shift row split by named reason (`prone_audit.unlinked_reasons`), with Time 0 examples printed in the notebook only.
+- [x] MOR figure grouped by practice, p10 / p90 labels beside their points, a supplement version with the hour-48 SUP rows; the rates-by-year legend on two rows.
+- [x] DST test for the daily SUP window (naive wall-clock: no change needed).
+- [x] Kept: the row-type term in Prone: All; the 48 h timeout as the priority sensitivity; Prone: Subsequent = every shift row; a preemptive prone keeps its Time 0 credit.
+- [ ] Casey: commit, back up the 261125 parquet, run the final pipeline, read the unlinked-row examples (decide if the reason is not "no ICU IMV hour"), set up next week's meeting.
+- [ ] Final summary page for that meeting; ask Nick about the SUP credit window (24 h vs 48 h).
 
 ## First site run (needs the real data)
 

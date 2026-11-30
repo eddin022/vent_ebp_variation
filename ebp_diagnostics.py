@@ -40,7 +40,7 @@ QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
 # Keep in sync with min_provider_days / min_admit_year there (tests/test_docs_consistency.py checks MIN_PROVIDER_DAYS; Nick 11/13 dropped the 10-row rule).
 MIN_PROVIDER_DAYS = 1
 PRONE_MIN_ADMIT_YEAR = 2014
-SUP_ERA_SPLIT_YEAR = 2022      # Nick 11/24: SUP 2011-2021 and SUP 2022-2025 (SUP entered an order set in 2022); matches SUP_ERA_SPLIT_YEAR in the regression notebook
+SUP_ERA_SPLIT_YEAR = 2022      # Nick 11/24: SUP 2011-2021 and SUP 2022-2025 (SUP entered an order set in 2022); matches SUP_ERA_SPLIT_YEAR in the regression notebook and the wrangler
 PRONE_PF_MAX = 150            # PF <= 150, inclusive (Barker; matches PRONE_PF_MAX in the wrangler)
 PRONE_FIO2_MIN = 0.6
 PRONE_PEEP_MIN = 5
@@ -189,7 +189,7 @@ def ebp_definitions(df):
 
     def sup(era=None):
         # one row per hospitalization on IMV at hour 48; the attending is the provider at the first given dose (credit) or at hour 48 (ding).
-        # Nick 11/24: two eras are the main SUP result (2011-2021 and 2022-2025, split at SUP_ERA_SPLIT_YEAR); all years is the supplement
+        # the SUP by hour 48 models: the supplement since 11/25 (Casey; the daily model below is the primary), in two eras and all years
         def build():
             flag = _bool(df['sup'])
             gate = _bool(df['sup_row'])
@@ -227,9 +227,16 @@ def ebp_definitions(df):
     def prone_shift():
         return _prone(phase='shift')
 
-    def sup_daily():
-        flag = _bool(df['sup_daily'])
-        return dict(gate=_bool(df['sup_daily_eligible']), flag=flag, modeled=flag, modeled_name='sup_daily', flag_is_adverse=False)
+    def sup_daily(era=None):
+        # the PRIMARY SUP model since 11/25 (Casey; plan 261125 B1): shifts starting at or after hour 48, any given dose in the shift, the shift's attending; two eras
+        def build():
+            flag = _bool(df['sup_daily'])
+            gate = _bool(df['sup_daily_eligible'])
+            if era is not None:
+                yr = _num(df, 'admit_year')
+                gate = gate & ((yr < SUP_ERA_SPLIT_YEAR) if era == 'early' else (yr >= SUP_ERA_SPLIT_YEAR)).fillna(False)
+            return dict(gate=gate, flag=flag, modeled=flag, modeled_name='sup_daily', flag_is_adverse=False)
+        return build
 
     def hyper_first_controlled():
         # a subset of the hyperglycemia model's rows (Nick 11/24: the count lacked the 4 h rule, 103,353 vs 100,995 for the main model)
@@ -243,11 +250,15 @@ def ebp_definitions(df):
                     flag_is_adverse=False)
 
     add('sbt', 'SBT (gate: sbt_eligible)', ['sbt_eligible', 'sbt_performed'], sbt)
-    add('sup_2011_2021', f'SUP 2011-{SUP_ERA_SPLIT_YEAR - 1} (one row per hospitalization on IMV at hour 48; admit year < {SUP_ERA_SPLIT_YEAR})',
+    add('sup_daily_2011_2021', f'SUP daily 2011-{SUP_ERA_SPLIT_YEAR - 1} (primary; shifts starting at or after hour 48, any given dose in the shift; admit year < {SUP_ERA_SPLIT_YEAR})',
+        ['sup_daily', 'sup_daily_eligible', 'admit_year'], sup_daily('early'))
+    add('sup_daily_2022_2025', f'SUP daily {SUP_ERA_SPLIT_YEAR} on (primary; shifts starting at or after hour 48, any given dose in the shift; admit year >= {SUP_ERA_SPLIT_YEAR})',
+        ['sup_daily', 'sup_daily_eligible', 'admit_year'], sup_daily('late'))
+    add('sup_2011_2021', f'SUP by hour 48, 2011-{SUP_ERA_SPLIT_YEAR - 1} (supplement; one row per hospitalization on IMV at hour 48; admit year < {SUP_ERA_SPLIT_YEAR})',
         ['sup', 'sup_row', 'sup_provider', 'admit_year'], sup('early'))
-    add('sup_2022_2025', f'SUP {SUP_ERA_SPLIT_YEAR} on (one row per hospitalization on IMV at hour 48; admit year >= {SUP_ERA_SPLIT_YEAR})',
+    add('sup_2022_2025', f'SUP by hour 48, {SUP_ERA_SPLIT_YEAR} on (supplement; one row per hospitalization on IMV at hour 48; admit year >= {SUP_ERA_SPLIT_YEAR})',
         ['sup', 'sup_row', 'sup_provider', 'admit_year'], sup('late'))
-    add('sup', 'SUP, all years (supplement; one row per hospitalization on IMV at hour 48; gate: sup_row)', ['sup', 'sup_row', 'sup_provider'], sup())
+    add('sup', 'SUP by hour 48, all years (supplement; one row per hospitalization on IMV at hour 48; gate: sup_row)', ['sup', 'sup_row', 'sup_provider'], sup())
     add('hypoglycemia', 'Hypoglycemia avoidance (gate: >= 1 glucose reading in the shift and >= 4 h on the ventilator)',
         ['hypoglycemia', 'glucose_n_readings', 'glucose_shift_eligible'], glucose('hypoglycemia', 'hypoglycemia_avoided'))
     add('hyperglycemia', 'Hyperglycemia avoidance (gate: >= 1 glucose reading in the shift and >= 4 h on the ventilator)',
@@ -259,8 +270,8 @@ def ebp_definitions(df):
         ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone_shift)
     add('prone_all', 'Prone: All: Time 0 rows + shift rows',
         ['prone_credit', 'prone_opportunity', 'prone_phase', 'prone_provider'], prone)
-    add('sup_daily_after_48', 'SUP sensitivity: daily model for shifts at or after hour 48 (any given dose in the shift)',
-        ['sup_daily', 'sup_daily_eligible'], sup_daily)
+    add('sup_daily_after_48', 'SUP daily, all years (the two primary eras together; shifts at or after hour 48, any given dose in the shift)',
+        ['sup_daily', 'sup_daily_eligible'], sup_daily())
     add('hyperglycemia_first_controlled', 'Hyperglycemia sensitivity: shifts of the hyperglycemia model from the first glucose <= 180',
         ['hyperglycemia', 'glucose_n_readings', 'glucose_shift_eligible', 'on_or_after_first_glucose_le180'], hyper_first_controlled)
     add('paralytic', 'Paralytic use (all days; no model yet)', ['paralytic_meds'], paralytic)

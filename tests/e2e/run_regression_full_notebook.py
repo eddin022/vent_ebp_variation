@@ -74,11 +74,21 @@ stopifnot(file.exists(file.path(output_box_path, "summary_figure_attending_varia
           file.exists(file.path(output_box_path, "rates_by_year_values.csv")))
 # Nick 11/24: the eight primary models are on the MOR figure; the race table covers them
 stopifnot(nrow(fv) == 8, setequal(unique(read.csv(file.path(output_box_path, "for_nick", "race_odds_ratios_all_models.csv"))$model), fv$model_name))
-for (nm in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SUP: 2011-2021", "SUP: 2022-2025", "SUP: All years (supplement)")) stopifnot(nm %in% res$model)
+for (nm in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SUP daily: 2011-2021", "SUP daily: 2022-2025", "SUP by hour 48: 2011-2021 (supplement)",
+             "SUP by hour 48: 2022-2025 (supplement)", "SUP by hour 48: all years (supplement)")) stopifnot(nm %in% res$model)
+# 11/25 (plan 261125): SUP daily is the primary SUP model (on the MOR figure); the supplement figure adds the hour-48 models; the daily by-hospital table
+stopifnot(all(c("SUP daily: 2011-2021", "SUP daily: 2022-2025") %in% fv$model_name), !any(grepl("hour 48", fv$model_name)),
+          nrow(read.csv(file.path(output_box_path, "summary_figure_attending_variation_supplement_values.csv"))) == 11,
+          file.exists(file.path(output_box_path, "sup_daily_by_hospital_year.csv")), file.exists(file.path(output_box_path, "sup_daily_early_model.html")))
+if (sens_on("sup_pooled_levels")) stopifnot(file.exists(file.path(output_box_path, "for_nick", "sup_pooled_levels_merged.csv")),
+                                            sum(grepl("sensitivity: sparse race", res$model)) == 2)
+cat("11/25 outputs ok: SUP daily primary, supplement figure, daily by-hospital table\n")
 rv <- read.csv(file.path(output_box_path, "rates_by_year_values.csv"))
 stopifnot(all(rv$adjusted >= 0 & rv$adjusted <= 1, na.rm = TRUE), !any(grepl("^[1-9]$", as.character(rv$rows))), !any(grepl("^[1-9]$", as.character(rv$credited))))
 cat("11/24 outputs ok: race table, rates by year, eight rows on the MOR figure\n")
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
+for (.f in c("summary_figure_attending_variation_supplement.png", "rates_by_year_all.png", "for_nick/sup_pooled_levels_merged.csv", "sup_daily_late_model.html", "sup_late_model.html"))
+  if (file.exists(file.path(output_box_path, .f))) file.copy(file.path(output_box_path, .f), file.path("{fp(os.path.join(HERE, '_work'))}", paste0("sim_", basename(.f))), overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{
   idx <- as.integer(sub("Q", "", re$prov_npi_shifted)); r <- cor(log(re$AOR), eff[idx + 1])

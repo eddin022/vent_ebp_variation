@@ -117,6 +117,19 @@ def test_daily_after_48_uses_shifts_starting_at_or_after_hour_48_and_any_given_d
     assert out['date'].dt.strftime('%m-%d').tolist() == ['03-05', '03-06']
     assert out['sup_daily'].tolist() == [True, False]
 
+def test_daily_window_is_the_wall_clock_shift_on_a_dst_day():
+    # 261125 plan B1: the daily model is now the primary SUP model. Shift starts and dose times are naive LOCAL wall-clock times, so shift_start + 24 h is the next
+    # 07:00 even when the shift lasts 25 h (US fall back, 2020-11-01) or 23 h (spring forward, 2020-03-08): a dose is counted in exactly one shift.
+    for days, dose_times in [(['2020-10-31', '2020-11-01', '2020-11-02'], ['2020-11-02 06:30', '2020-11-02 07:00']),
+                             (['2020-03-07', '2020-03-08', '2020-03-09'], ['2020-03-09 06:30', '2020-03-09 07:00'])]:
+        intub = pd.Timestamp(days[0]) - pd.Timedelta(hours=60)
+        sh = pd.DataFrame([dict(hospitalizations_joined_id='A', date=pd.Timestamp(d), shift_start=pd.Timestamp(d) + pd.Timedelta(hours=7), provider='X') for d in days])
+        d = sm.given_doses(doses([(pd.Timestamp(dose_times[0]), 'given', 40)]))
+        out = sm.sup_daily_after_48(sh, cohort(intub=intub, end_h=200), d)
+        assert out['sup_daily'].tolist() == [False, True, False], days         # 06:30 before the next 07:00 belongs to the DST-day shift only
+        d2 = sm.given_doses(doses([(pd.Timestamp(dose_times[1]), 'given', 40)]))
+        assert sm.sup_daily_after_48(sh, cohort(intub=intub, end_h=200), d2)['sup_daily'].tolist() == [False, False, True], days
+
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     for f in fns:

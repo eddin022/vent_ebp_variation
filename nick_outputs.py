@@ -70,10 +70,20 @@ PRONE_FLOW = {
     'prone_rows_without_a_shift_row': 'Rows that could not be linked to a shift row of the shift table and are dropped (11/20 review: 157). The rows below say why.',
     'prone_rows_without_a_shift_row_time0_trach_shift_or_later': 'Of those, Time 0 rows whose shift is at or after the shift holding the first tracheostomy record (that shift is excluded).',
     'prone_rows_without_a_shift_row_time0_ecmo_shift_or_later': 'Of those, Time 0 rows whose shift is at or after the shift holding the first ECMO record (excluded).',
-    'prone_rows_without_a_shift_row_time0_other_shift_missing': 'Of those, Time 0 rows whose shift is missing for another reason (e.g. no attending recorded on it). Should be near 0.',
-    'prone_rows_without_a_shift_row_shift_trach_shift_or_later': 'Of those, shift rows at or after the first tracheostomy shift.',
-    'prone_rows_without_a_shift_row_shift_ecmo_shift_or_later': 'Of those, shift rows at or after the first ECMO shift.',
-    'prone_rows_without_a_shift_row_shift_other_shift_missing': 'Of those, shift rows missing for another reason. Should be near 0.',
+    'prone_rows_without_a_shift_row_time0_no_icu_imv_hour_in_shift': 'Of those, Time 0 rows whose shift has no ICU IMV hour, so the ICU-only shift table never had it (e.g. a gas drawn just before ICU arrival, paired with an ICU vent hour of the next shift within the 2 h window; plan 261125 A3).',
+    'prone_rows_without_a_shift_row_time0_age_under_18': 'Of those, Time 0 rows whose shift was removed by the age >= 18 exclusion.',
+    'prone_rows_without_a_shift_row_time0_hospital_unmapped_or_deleted': 'Of those, Time 0 rows whose shift was removed because its hospital is unmapped or mapped to delete.',
+    'prone_rows_without_a_shift_row_time0_no_attending': 'Of those, Time 0 rows whose shift was removed because no attending (prov_npi_shifted) is recorded at its first IMV hour.',
+    'prone_rows_without_a_shift_row_time0_shift_removed_earlier': 'Of those, Time 0 rows whose shift has ICU IMV hours but was not in the shift table before the final exclusions either.',
+    'prone_rows_without_a_shift_row_time0_other_shift_missing': 'Of those, Time 0 rows whose shift is missing for none of the reasons above. Should be 0.',
+    'prone_rows_without_a_shift_row_shift_trach_shift_or_later': 'Of those, shift rows whose shift is at or after the shift holding the first tracheostomy record (that shift is excluded).',
+    'prone_rows_without_a_shift_row_shift_ecmo_shift_or_later': 'Of those, shift rows whose shift is at or after the shift holding the first ECMO record (excluded).',
+    'prone_rows_without_a_shift_row_shift_no_icu_imv_hour_in_shift': 'Of those, shift rows whose shift has no ICU IMV hour, so the ICU-only shift table never had it (e.g. a gas drawn just before ICU arrival, paired with an ICU vent hour of the next shift within the 2 h window; plan 261125 A3).',
+    'prone_rows_without_a_shift_row_shift_age_under_18': 'Of those, shift rows whose shift was removed by the age >= 18 exclusion.',
+    'prone_rows_without_a_shift_row_shift_hospital_unmapped_or_deleted': 'Of those, shift rows whose shift was removed because its hospital is unmapped or mapped to delete.',
+    'prone_rows_without_a_shift_row_shift_no_attending': 'Of those, shift rows whose shift was removed because no attending (prov_npi_shifted) is recorded at its first IMV hour.',
+    'prone_rows_without_a_shift_row_shift_shift_removed_earlier': 'Of those, shift rows whose shift has ICU IMV hours but was not in the shift table before the final exclusions either.',
+    'prone_rows_without_a_shift_row_shift_other_shift_missing': 'Of those, shift rows whose shift is missing for none of the reasons above. Should be 0.',
     'time0_rows_without_a_shift_row_credited': 'Of the Time 0 rows without a shift row, credited ones.',
     'prone_rows_hospital_taken_from_shift_row': 'Opportunity rows whose gas / first in-state hour had no mapped hospital: the hospital is taken from the shift row (the admission) instead of imputed (11/20 review: 506).',
     'model_rows': 'Prone opportunity rows (Time 0 + shift), ALL admission years and before the regression notebook\'s exclusions; the model itself keeps 2014 on (see opportunity_rows_admit_2014_on).',
@@ -124,7 +134,7 @@ SBT_FLOW = {
 }
 
 SUP_FLOW = {
-    'hosp_on_imv_at_hour_48': 'Hospitalizations still on IMV at hour 48 after intubation: one SUP row each.',
+    'hosp_on_imv_at_hour_48': 'Hospitalizations still on IMV at hour 48 after intubation: one SUP row each (the SUP by hour 48 models, supplement since 11/25).',
     'rows_credited_under_old_rule_not_under_dose_rule': 'SUP rows credited under the 11/12 rule (a missing dose counted as given) that are NOT credited now that a dose > 0 is required (Nick 11/13).',
     'hosp_with_a_given_dose_before_hour_48_credit': 'Of those, a GIVEN stress-ulcer dose after intubation and before hour 48 (credit to the provider at the dose hour).',
     'hosp_without_a_given_dose_ding': 'Of those, no given dose (ding to the provider at hour 48).',
@@ -135,7 +145,13 @@ SUP_FLOW = {
     'rows_dropped_attending_not_valid_or_missing': 'SUP rows dropped because the attributed provider fails the base rule or is missing.',
     'rows_moved_to_the_next_shift_row': 'SUP rows whose attribution shift had no shift row, moved to the next shift row of the hospitalization.',
     'rows_without_any_later_shift_row': 'SUP rows with no later shift row either (dropped).',
-    'daily_after_48_rows': 'Rows of the sensitivity: shifts starting at or after hour 48 (any given dose in the shift).',
+    'daily_after_48_rows': 'PRIMARY SUP model (11/25): shifts starting at or after hour 48 of ventilation, all years (outcome: any given dose in the shift; the shift attending).',
+    'daily_rows_2011_2021': 'Of those, shifts of admissions 2011-2021 (the SUP daily: 2011-2021 model, before the attending minimum).',
+    'daily_rows_2011_2021_credited': 'Of the 2011-2021 shifts, shifts with a given dose (credit).',
+    'daily_hosp_2011_2021': 'Hospitalizations with at least one 2011-2021 daily shift.',
+    'daily_rows_2022_2025': 'Of those, shifts of admissions 2022-2025 (the SUP daily: 2022-2025 model, before the attending minimum).',
+    'daily_rows_2022_2025_credited': 'Of the 2022-2025 shifts, shifts with a given dose (credit).',
+    'daily_hosp_2022_2025': 'Hospitalizations with at least one 2022-2025 daily shift.',
 }
 
 GLUCOSE_FLOW = {

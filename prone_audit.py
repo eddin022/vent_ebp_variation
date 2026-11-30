@@ -138,3 +138,40 @@ def fio2_unit_check(fio2_series, max_median=1.5):
     'meet' FiO2 >= 0.6 and PF = PaO2 / 60 would be below 150 (review m4). Returns (ok, median)."""
     med = float(pd.Series(fio2_series).dropna().median()) if len(pd.Series(fio2_series).dropna()) else float('nan')
     return (bool(med <= max_median) if med == med else True), med
+
+
+# ---- Prone rows with no shift row (11/20 review: 157; 261125: 42 Time 0 rows for an unlisted reason; plan 261125 A3) ----
+UNLINKED_REASONS = ('trach_shift_or_later', 'ecmo_shift_or_later', 'no_icu_imv_hour_in_shift', 'age_under_18', 'hospital_unmapped_or_deleted',
+                    'no_attending', 'shift_removed_earlier', 'other_shift_missing')
+
+
+def unlinked_reasons(unl, trach_first, ecmo_first, shifts_before_final_exclusions, icu_imv_hours, start_hour=7):
+    """Why a prone row (HOSP, date) has no row in the final shift table. First match wins, in UNLINKED_REASONS order:
+    trach_shift_or_later / ecmo_shift_or_later : the row's shift is at or after the shift holding the first tracheostomy / ECMO record (excluded shifts);
+    no_icu_imv_hour_in_shift : the hospitalization has no ICU IMV hour in that shift, so the shift table never had it (e.g. a gas drawn just before ICU arrival
+                               and paired with an ICU vent hour of the next shift, within the 2 h pairing window);
+    age_under_18 / hospital_unmapped_or_deleted / no_attending : the shift was in the table before the final exclusions (cell "Final exclusion criteria") and
+                               was removed by that filter;
+    shift_removed_earlier    : the shift has ICU IMV hours but was not in the table before the final exclusions either;
+    other_shift_missing      : none of the above (should be 0).
+    unl: HOSP, date. trach_first: HOSP, trach_first_dttm. ecmo_first: HOSP, ecmo_first_dttm. shifts_before_final_exclusions: HOSP, date, age, hospital_id,
+    prov_npi_shifted (one row per shift, taken just before the final exclusions). icu_imv_hours: HOSP, hour_ts (naive local). Returns a numpy array of reasons."""
+    u = unl[[HOSP, 'date']].copy()
+    u['_d'] = pd.to_datetime(u['date']).dt.normalize()
+    u = u.merge(trach_first[[HOSP, 'trach_first_dttm']], on=HOSP, how='left').merge(ecmo_first[[HOSP, 'ecmo_first_dttm']], on=HOSP, how='left')
+    tr = (pd.to_datetime(u['trach_first_dttm']) - pd.Timedelta(hours=start_hour)).dt.normalize()
+    ec = (pd.to_datetime(u['ecmo_first_dttm']) - pd.Timedelta(hours=start_hour)).dt.normalize()
+    ih = icu_imv_hours[[HOSP, 'hour_ts']].copy()
+    ih['_d'] = (pd.to_datetime(ih['hour_ts']) - pd.Timedelta(hours=start_hour)).dt.normalize()
+    has_icu = u.set_index([HOSP, '_d']).index.isin(ih.drop_duplicates([HOSP, '_d']).set_index([HOSP, '_d']).index)
+    s = shifts_before_final_exclusions[[HOSP, 'date', 'age', 'hospital_id', 'prov_npi_shifted']].copy()
+    s['_d'] = pd.to_datetime(s['date']).dt.normalize()
+    s = s.drop_duplicates([HOSP, '_d']).drop(columns='date')
+    m = u[[HOSP, '_d']].merge(s.assign(_in=True), on=[HOSP, '_d'], how='left')
+    in_pre = m['_in'].notna().to_numpy()
+    age_bad = in_pre & ~(pd.to_numeric(m['age'], errors='coerce') >= 18).to_numpy()
+    hosp_bad = in_pre & (m['hospital_id'].isna() | (m['hospital_id'].astype(str) == 'delete')).to_numpy()
+    prov = m['prov_npi_shifted']
+    prov_bad = in_pre & (prov.isna() | prov.astype(str).isin(['None', 'none', 'nan'])).to_numpy()
+    conds = [(tr <= u['_d']).to_numpy(), (ec <= u['_d']).to_numpy(), ~has_icu, age_bad, hosp_bad, prov_bad, ~in_pre]
+    return np.select(conds, list(UNLINKED_REASONS[:-1]), default='other_shift_missing')

@@ -24,14 +24,14 @@ Excluded:
   - nonsustained hypoxemia: one qualifying gas at 0-72 h and proned within 24 h of it.
 
   The outcome is proning within 72 h of intubation or within 24 h of meeting the criteria, whichever is later. This is the first proning decision, made before any earlier proning can influence the next, which makes it the cleanest measure of attending practice. It replicates Barker et al.
-- **Prone: Subsequent.** Every later 7 AM to 7 AM shift in which the patient still met the criteria and was supine, counted when at least 4 in-state supine hours had accrued or a prone session started. A prone start is credited to the attending at the start hour. **(Provisional.)** This includes patients never proned in the Time 0 window; Nick's wording described re-proning after a first session.
+- **Prone: Subsequent.** Every later 7 AM to 7 AM shift in which the patient still met the criteria and was supine, counted when at least 4 in-state supine hours had accrued or a prone session started. A prone start is credited to the attending at the start hour. This includes patients never proned in the Time 0 window (Nick 11/25).
 - **Prone: All.** Both row types, with the row type as a fixed effect.
 
 **Time 0 attribution.** The row belongs to the attending at the gas where the criteria were met. If a different attending proned the patient, that attending owns the row and the credit, and the first attending is not penalized.
 
 - A Time 0 row whose owning attending fails the 25-encounter rule is excluded: 204 rows in 261119 (Nick accepted this, 11/13).
-- In 261119, 316 of the 1,042 Time 0 credits went to a different attending. We report [n] credited rows where the patient was proned before the criteria-met gas.
-- A sensitivity analysis gives every Time 0 row and its credit to the attending at the criteria-met gas. **(Provisional:** the credit stays with that attending even when the patient was proned before the gas.)
+- In 261125, 316 of the 1,042 Time 0 credits went to a different attending, and 537 credited rows (52%) were proned before the criteria-met gas. A prone session started before the criteria were met still counts as credit, given to the attending who proned (Casey 11/25: an attending who proned early, likely knowing the patient had ARDS, made the decision).
+- A sensitivity analysis gives every Time 0 row and its credit to the attending at the criteria-met gas, also when the patient was proned before the gas.
 
 **Covariates.** Time 0 covariates are measured at the first qualifying gas (Nick 11/24). Shift-row covariates are measured at the shift's first in-state hour. COVID-19 is a patient-level flag (SARS-CoV-2 detected within 14 days before the first shift); its odds ratio is reported, and no pandemic-period terms are used (Nick 11/24).
 
@@ -60,11 +60,13 @@ A sensitivity analysis requires at least 4 of the 6 screen hours on a non-PS mod
 
 ## Stress ulcer prophylaxis
 
-One row per hospitalization still ventilated at hour 48. A given dose (with a dose recorded) after intubation and before hour 48 is credited to the attending at the dose hour. No dose is attributed to the attending at hour 48.
+**Primary: the daily model after hour 48 (Casey 11/25).** One row per 7 AM to 7 AM shift that starts at or after hour 48 of ventilation. The shift is adherent when a given dose (with a dose recorded) is charted in it, and it belongs to the shift's attending. Covariates are the shift's own, measured over the 24 hours before the shift's anchor. SUP was added to an order set in 2022 (Nick 11/24), so the model is fitted separately for 2011-2021 and 2022-2025. The 2022-2025 model is reported like hypoglycemia: its MOR with the profile upper bound.
 
-**Two eras (provisional, Nick 11/24).** SUP was added to an order set in 2022, so the main SUP result is two models, 2011-2021 and 2022-2025. The 2022-2025 model is reported like hypoglycemia: its MOR with the profile upper bound. The all-years model (MOR 1.33 in 261119) is in the supplement.
+**Supplement: one row per hospitalization at hour 48.** One row per hospitalization still ventilated at hour 48. A given dose after intubation and before hour 48 is credited to the attending at the dose hour; no dose is attributed to the attending at hour 48. Fitted for 2011-2021, 2022-2025 and all years (MOR 1.33 in 261119). **(To confirm with Nick:** the 11/25 meeting summary described this credit window as the first 24 hours; the code uses 48 hours.)
 
-The hospital-by-year table shows SUP rates as bands where a count is 1-9; there are no separate per-hospital models. SUP is presented as a ceiling outcome. The pre-2022 variation may partly reflect charting, not practice.
+The hospital-by-year tables (daily and hour-48) show SUP rates as bands where a count is 1-9; there are no separate per-hospital models. SUP is presented as a ceiling outcome. The pre-2022 variation may partly reflect charting, not practice.
+
+**Convergence (Nick 11/25).** Where a fixed-effect level has no or almost no outcome variation (quasi-separation: pooled |log OR| > log 1000 or SE > 10), its odds ratio is reported as "cannot calculate". A sensitivity analysis refits both daily SUP models with sparse levels of race, hospital and ICU type (fewer than 50 rows, or no adherent or no non-adherent rows) pooled into one level per variable, and COVID-19 left out when one of its levels has no outcome variation; its MOR is reported next to the primary.
 
 ## Glucose
 
@@ -89,7 +91,7 @@ Missing covariates were imputed by chained equations (m = 5) separately for each
 
 **Intervals (decided with Nick 11/17):** Between-attending variation was summarized by the median odds ratio (MOR) and the intraclass correlation coefficient (ICC), both functions of the standard deviation (SD) of the attending random intercept. The SD was pooled across the imputed datasets with Rubin's rules, and the MOR and ICC were computed from the pooled SD. 95% confidence intervals were likelihood-ratio (profile) intervals for the attending SD. In each imputed dataset the interval was the set of SD values at which the deviance, with the fixed effects re-estimated at each value (the lme4 deviance function with nAGQ = 0), was within 3.84 of its minimum. The bounds were pooled across imputations by applying Rubin's rules separately to the lower and upper half-widths, then transformed to the MOR and ICC scales, which increase monotonically with the SD. When the deviance at SD 0 was within the cutoff, the lower bound was 0 (MOR 1, ICC 0); at this boundary the 3.84 cutoff is conservative. In three models these intervals agreed with the full Laplace profile likelihood to within 0.003 on the MOR scale for the two larger models and 0.02 for the smallest (Supplementary Table X).
 
-**Figures (Nick 11/24):** one MOR figure with the eight primary models, and adherence by admission year for each practice. Raw rates are shown, along with rates adjusted by marginal standardization over each model's sample. There is no site section.
+**Figures (Nick 11/24 and 11/25):** one MOR figure with the eight primary models, grouped by practice (a supplement version adds the three hour-48 SUP models), and adherence by admission year for each practice. Raw rates are shown, along with rates adjusted by marginal standardization over each model's sample. There is no site section.
 
 ## Limitations
 
