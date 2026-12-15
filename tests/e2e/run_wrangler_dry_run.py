@@ -73,3 +73,13 @@ _ck = pd.read_csv(f'{_ob}/ebp_diagnostics/17_check_counts.csv', dtype=str, keep_
 assert {'gate', 'relink', 'table1'} <= set(_ck['source']) and (_ck.set_index('item').loc['moved:total', 'n_value'] == _ck.set_index('item').loc['moved:landing_shift_found', 'n_value'])
 print('check counts ok:', _ck.groupby('source').size().to_dict())
 print('Table 1 (cohort) and cohort flow counts ok:', _cf.set_index('step').loc['analytic_cohort', ['n_hospitalizations', 'n_shifts', 'n_attendings', 'n_patients']].to_dict())
+# 12/15: the raw table profile rebuilds the cohort from the raw tables on its own; its first two steps must equal the wrangler's cohort flow
+import raw_table_profile as _rp
+_names = dict(patient='patient', hospitalization='hosp', adt='adt', vitals='vitals', labs='labs', respiratory_support='resp', position='position', provider='provider',
+              ecmo_mcs='ecmo', medication_admin_continuous='medc', medication_admin_intermittent='medi', microbiology_nonculture='micro', code_status='code_status', hourly='hourly')
+_rpf = _rp.run({k: f'{CL}/{v}.parquet' for k, v in _names.items()}, g['cfg']['hospital_id_map'], TZ, f'{_ob}/raw_profile')
+_fun = dict(zip(_rpf['05_cohort_funnel_raw.csv']['step'], _rpf['05_cohort_funnel_raw.csv']['stays'].astype(str)))
+for _s in ('imv_any', 'first_episode_24h_icu'):
+    assert _fun[_s] == _cf.set_index('step').loc[_s, 'n_hospitalizations'], f'raw profile {_s} {_fun[_s]} != cohort flow'
+_tr = _rpf['05_cohort_funnel_raw.csv'].set_index('step')['stays']
+print('raw table profile ok: cohort steps match the wrangler', {s: _fun[s] for s in ('imv_any', 'first_episode_24h_icu', 'later_trach_first_24h')})

@@ -377,6 +377,38 @@ pf <- new.env(); quiet(eval(parse(text = cell_with("pool_fixed_effects <- functi
 check(isTRUE(all.equal(pf$SEPARATION_LOG_OR_MAX, log(1000))) && pf$SEPARATION_SE_MAX == 10, "separation thresholds: |log OR| > log(1000) or SE > 10")
 check(identical(pf$flag_separation(c(log(1e6), 0.2, 0.1, NA, -log(2000)), c(1, 864, 0.3, NA, 1)), c(TRUE, TRUE, FALSE, FALSE, TRUE)),
       "OR 1e6 flagged, SE 864 flagged, a normal term not, NA not, OR 1/2000 flagged")
+
+# ---- pooling BY TERM NAME (plan 261215: mitml pooled by position and scrambled SUP daily 2011-2021) --------------------------------------------------------------------------------
+set.seed(11)
+mk_fit <- function(with_rare) {
+  n <- 600; d <- data.frame(g = factor(sample(1:20, n, TRUE)), x = rnorm(n), z = rnorm(n), icu = factor(sample(c("a", "b"), n, TRUE), levels = c("a", "b", "rare")))
+  if (with_rare) d$icu[1:5] <- "rare"                       # the level exists in some imputations only; glmer drops its empty column in the others
+  d$y <- rbinom(n, 1, plogis(0.3 * d$x - 0.5 * d$z + 0.5 * as.integer(d$g) / 20))
+  suppressMessages(glmer(y ~ x + icu + z + (1 | g), data = d, family = binomial))
+}
+same  <- lapply(c(TRUE, TRUE, TRUE), mk_fit)
+mixed <- lapply(c(TRUE, FALSE, FALSE, FALSE, TRUE), mk_fit)
+ref <- mitml::testEstimates(model = same, extra.pars = FALSE)$estimates
+mine <- pf$pool_by_name(same)
+check(isTRUE(all.equal(unname(mine$estimate), unname(ref[, "Estimate"]), tolerance = 1e-10)) && isTRUE(all.equal(unname(mine$se), unname(ref[, "Std.Error"]), tolerance = 1e-10)) &&
+      isTRUE(all.equal(unname(mine$df), unname(ref[, "df"]), tolerance = 1e-8)) && identical(mine$term, rownames(ref)),
+      "with the same terms in every fit, pooling by name equals mitml::testEstimates (estimate, SE, df)")
+po <- pf$pool_fixed_effects(same, sds = NULL, vars_to_bt = NULL)
+check(isTRUE(all.equal(po$P_value, unname(ref[, "P(>|t|)"]), tolerance = 1e-8)), "and the same p values")
+pm <- pf$pool_fixed_effects(mixed, sds = NULL, vars_to_bt = NULL)
+z_mean <- mean(vapply(mixed, function(f) lme4::fixef(f)[["z"]], numeric(1)))
+check(isTRUE(all.equal(log(pm$OR[pm$Term == "z"]), z_mean, tolerance = 1e-10)), "a fit that dropped a term no longer shifts the later terms: z = the mean of the fits' z")
+old <- suppressWarnings(mitml::testEstimates(model = mixed, extra.pars = FALSE)$estimates)
+check(abs(old["z", "Estimate"] - z_mean) > 0.1, "(the old position-based mitml pooling got z wrong on the same fits)")
+r <- pm[pm$Term == "icurare", ]
+check(nrow(r) == 1 && is.na(r$OR) && r$separation_flag && r$not_in_every_imputation && r$n_fits_estimated == 2,
+      "the term estimated in 2 of 5 fits is NA, flagged 'cannot calculate' and counted")
+pb <- pf$pool_fixed_effects(same, sds = c(x = 2), vars_to_bt = "x")
+check(isTRUE(all.equal(log(pb$OR[pb$Term == "x"]), unname(ref["x", "Estimate"]) / 2)) && isTRUE(all.equal(pb$P_value, po$P_value)),
+      "scaled terms are back-transformed per original unit; the p value does not change")
+.xc_src <- cell_with("# 6. pooled fixed effects (plan 261215)")
+check(grepl('"SUP daily: 2011-2021" = c("sup_daily_early_model", "sup_daily_early_fe")', .xc_src, fixed = TRUE) && grepl("matched by term name", .xc_src, fixed = TRUE),
+      "the cross-checks recompute every pooled table from its own fits by name")
 if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quietly = TRUE)) {
   ft2 <- new.env(); suppressPackageStartupMessages({ library(gt); library(dplyr) })
   quiet(eval(parse(text = cell_with("create_fe_table <- function(")), envir = ft2))
@@ -389,6 +421,12 @@ if (requireNamespace("gt", quietly = TRUE) && requireNamespace("gtsummary", quie
         grepl("quasi-separation", h2, fixed = TRUE), "flagged terms print 'cannot calculate' with a footnote; the normal term prints its OR")
   quiet(ft2$create_fe_table(fe_toy[3, 1:5], "t", output_file = out2))
   check(!grepl("quasi-separation", paste(readLines(out2, encoding = "UTF-8"), collapse = "\n"), fixed = TRUE), "no footnote and no error without the flag column")
+}
+if (exists("ft2") && exists("pm")) {
+  quiet(ft2$create_fe_table(pm, "t", output_file = out2, term_map = c(icurare = "ICU: Rare")))
+  h3 <- paste(readLines(out2, encoding = "UTF-8"), collapse = "\n")
+  check(grepl("cannot calculate", h3, fixed = TRUE) && grepl("not estimated in every imputation", h3, fixed = TRUE) && grepl("ICU: Rare", h3, fixed = TRUE) &&
+        !grepl("quasi-separation", h3, fixed = TRUE), "the OR table names the term and says why (not every imputation), without the quasi-separation note")
 }
 
 # ---- pooled sparse levels (plan 261125 B3) ----------------------------------------------------------------------------------------------------------------------------------------

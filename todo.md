@@ -47,6 +47,13 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] Aggregate check files for checking the work after the site run (no PHI): `ebp_diagnostics/17_check_counts.csv` (wrangler gates, relink detail, Table 1 counts), `18_cross_checks.csv` (PASS / FAIL between the wrangler, Table 1, the flow figure, Figure 1, Figure 3 and the models), `19_covariate_units.csv` (unit plausibility, pH x 10), `20_forest_plot_axes.csv`.
 - [ ] Casey: commit, run the pipeline on the site server, send back `ebp_diagnostics/17`-`20` (every cross-check should PASS), read diagnostics 15 / 16 and the no-ICU-type MOR for the pooling question; check Figure 3, the flow figure and Table 1.
 
+## 12/15 (review of `output_to_box/261215`)
+
+- [x] Read 261215: 77 / 77 cross-checks and 25 / 25 integrity checks pass; flow 51,957 -> 24,666 -> 23,739 -> 21,659 -> 20,968 -> 19,418 stays.
+- [x] FIXED 12/15 (tests: equal to mitml with the same terms, toy fits with a dropped term, cross-check 6 on all 11 models; rerun `--steps regressions`). BUG: `pool_fixed_effects` (mitml 0.4-5) pooled coefficients by POSITION; SUP daily 2011-2021 had ICU "mixed specialty" (imputed rows only) in fits 1 and 5, not 2-4, so its OR table, forest plot and race row are scrambled (Black race 0.63 per fit, published 0.71 (0.15-3.49)). MOR / ICC not affected. Fix: pool by term name, "cannot calculate" for a term missing in any fit, a cross-check that every fit has the same terms; rerun the regression notebook only.
+- [x] `raw_table_profile.py`: aggregate profile of the raw tables for checking the cohort (`output_to_box/raw_profile/`).
+- [ ] Next wrangler run: split the last exclusion step (age / hospital / attending) in `cohort_flow_counts.csv`; read `raw_profile/05` and `06` for the 2,080 stays removed whole by the tracheostomy rule and the 691 by ECMO.
+
 ## First site run (needs the real data)
 
 - [ ] Back up the 11/04 `LPV_final_data.parquet` and results before the rebuild overwrites them (tag `1b1594f`).
