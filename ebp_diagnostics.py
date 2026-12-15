@@ -659,6 +659,59 @@ def snapshot(df, tag):
     print(f'[ebp_diagnostics] snapshot {tag}: {len(df):,} days')
 
 
+FLOW_COUNT_COLS = ['n_hospitalizations', 'n_shifts', 'n_attendings', 'n_patients']
+
+# Check counts (plan 261214, Casey 12/14: aggregate descriptions so the new work can be checked from the outputs alone). Wrangler cells record counts here
+# (the Time 0 relink, Table 1's per-model stays); write_all adds every model gate (rows, stays, attendings) and writes 17_check_counts.csv. The regression
+# notebook compares its fitted samples with these in 18_cross_checks.csv.
+_CHECK_COUNTS = []
+
+
+def record_check(source, item, value, note=''):
+    """Store one integer count under (source, item); a later call with the same key replaces it. Written with _count (1-9 -> '<10')."""
+    _CHECK_COUNTS[:] = [r for r in _CHECK_COUNTS if (r['source'], r['item']) != (source, item)] + \
+                       [dict(source=source, item=item, n_value=int(value), note=note)]
+
+
+def table_check_counts(df, defs):
+    rows = list(_CHECK_COUNTS)
+    for key, d in defs.items():
+        g = d['gate'].fillna(False).astype(bool)
+        sub = df.loc[g]
+        prov = d.get('provider_col', PROVIDER_KEY)
+        rows.append(dict(source='gate', item=f'{key}:rows', n_value=int(g.sum()), note=d['label']))
+        rows.append(dict(source='gate', item=f'{key}:stays', n_value=int(sub[HOSP_KEY].nunique()) if HOSP_KEY in sub else 0, note=''))
+        rows.append(dict(source='gate', item=f'{key}:attendings', n_value=int(sub[prov].nunique()) if prov in sub else 0, note=f'distinct {prov}'))
+    out = pd.DataFrame(rows, columns=['source', 'item', 'n_value', 'note'])
+    out['n_value'] = [_count(v) for v in out['n_value']]
+    return out
+
+
+def cohort_flow_table(steps):
+    """Plan 261214 (the cohort flow figure, main text): `steps` is a list of dicts in flow order, each with `step`, `label` and raw counts for any of
+    FLOW_COUNT_COLS (missing or None = not measured at that step). Returns the table written to output_to_box/cohort_flow_counts.csv: a count is the
+    integer, or '<10' when it is 1-9. A count that differs from the previous SHOWN count of the same column by 1-9 is 'suppressed' (showing it would give the
+    small difference back), and excluded_<x> is measured against the previous shown count, so a suppressed step cannot be recovered."""
+    out, last = [], {c: None for c in FLOW_COUNT_COLS}
+    for s in steps:
+        row = {'step': s['step'], 'label': s['label']}
+        for c in FLOW_COUNT_COLS:
+            ex = 'excluded_' + c[2:]
+            v = s.get(c)
+            if v is None or pd.isna(v):
+                row[c], row[ex] = '', ''
+                continue
+            v, prev = int(v), last[c]
+            if prev is not None and _small(abs(prev - v)):
+                row[c], row[ex] = 'suppressed', 'suppressed'
+                continue
+            row[c] = _count(v)
+            row[ex] = '' if prev is None else _count(prev - v)
+            last[c] = v
+        out.append(row)
+    return pd.DataFrame(out, columns=['step', 'label'] + FLOW_COUNT_COLS + ['excluded_' + c[2:] for c in FLOW_COUNT_COLS])
+
+
 def table_snapshots():
     """Flowchart counts after each exclusion step. A step that changes a count by 1..9 has the later value hidden, and
     the 'dropped' column is measured against the previous SHOWN step, so a hidden step cannot be recovered from it."""
@@ -729,6 +782,23 @@ The writer refuses to save a file that has an identifier-like column or an unsup
                                  a step that changes a count by 1-9 has the later value hidden
 13_sup_dosing.csv                SUP drug administrations: rows charted as not given / zero dose, and administrations per patient-day by drug
                                  (once-daily dosing look; needs the DuckDB view sup_admin)
+17_check_counts.csv              counts for checking the 12/14 work: every model gate (rows, stays, attendings), the Time 0 relink in detail
+                                 (reasons x outcome, days moved, ICU type / hospital / LAPS2 of the landing shift), Table 1's stays per model
+
+Written later by the regression notebook (vent_ebp_regressions.ipynb, ebp_model_diagnostics.R):
+10_model_datasets.csv            per model: rows, hospitalizations, attendings and outcome rate of each imputed sample
+11_model_fits.csv                per model: fits with convergence messages or singular, attending SD range, largest gradient / coefficient / SE
+12_preimputation_missingness.csv missingness of the model covariates before imputation
+14_profile_intervals.csv         per model and imputed fit: attending SD, its profile-likelihood interval and the agreement check
+15_sup_daily_fe_by_imputation.csv  SUP daily models and their sensitivities: every fixed effect's log OR and SE in each imputed fit, with
+                                 convergence messages and singular fits (where a wide pooled interval comes from; plan 261214 B)
+16_sup_daily_level_counts.csv    SUP daily rows and credited shifts per race, hospital and ICU-type level in each era, before imputation;
+                                 small counts as rate bands, complementary within each era and variable
+18_cross_checks.csv              PASS / FAIL: the outputs agree with each other (flow figure vs the analysis data, each fitted model vs its wrangler
+                                 gate and Table 1, Figure 1 vs the fits, the reference hospital in every model, pH units, Figure 3 axis)
+19_covariate_units.csv           quantiles of each continuous covariate before and after its unit change (per decade, per 5 kg/m2, per 10, per 0.1 pH,
+                                 per SD), with a plausibility status for the raw median (catches pH or FiO2 stored in other units)
+20_forest_plot_axes.csv          every forest plot: axis type and limits, number of terms, terms drawn at the axis edge
 """.format(mq=MIN_N_QUANTILES, mp=MIN_PROVIDERS_QUANTILES, mpd=MIN_PROVIDER_DAYS)
 
 
@@ -780,6 +850,7 @@ def write_all(df, out_dir, con=None, constants=None, timezone=None, base_table='
         tables['08_view_reconciliation.csv'] = table_view_reconciliation(con, base_table=base_table)
         tables['13_sup_dosing.csv'] = table_sup_dosing(con)
     tables['09_exclusion_steps.csv'] = table_snapshots()
+    tables['17_check_counts.csv'] = table_check_counts(df, defs)
 
     for name, t in tables.items():
         assert_safe(t, name)                      # nothing is written unless every frame passes

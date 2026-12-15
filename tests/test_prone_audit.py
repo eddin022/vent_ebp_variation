@@ -146,13 +146,32 @@ def test_unlinked_reasons_one_case_per_bucket():
                             hour_ts=[T('2020-03-03 10:00')] * 7 + [T('2020-03-04 07:00')]))
     pre = pd.DataFrame(dict(hospitalizations_joined_id=['age', 'hosp', 'prov', 'other', 'tr', 'ec'], date=T('2020-03-03'),
                             age=[17, 50, 50, 50, 50, 50], hospital_id=['H1', 'delete', 'H1', 'H1', 'H1', 'H1'], prov_npi_shifted=['A', 'A', 'None', 'A', 'A', 'A']))
-    # 'early' is not in the pre-exclusion table although it has an ICU IMV hour -> removed earlier; 'other' passes every filter -> other (should not happen)
+    # 'early' is not in the pre-exclusion table although it has an ICU IMV hour -> its first-hour attending failed the base rule (cell 9); 'other' passes every filter -> other (should not happen)
     out = pa.unlinked_reasons(unl, trach, ecmo, pre, icu, start_hour=7)
     assert dict(zip(ids, out)) == {'tr': 'trach_shift_or_later', 'ec': 'ecmo_shift_or_later', 'ed': 'no_icu_imv_hour_in_shift', 'age': 'age_under_18',
-                                   'hosp': 'hospital_unmapped_or_deleted', 'prov': 'no_attending', 'early': 'shift_removed_earlier', 'other': 'other_shift_missing'}
+                                   'hosp': 'hospital_unmapped_or_deleted', 'prov': 'no_attending', 'early': 'shift_attending_fails_base_rule', 'other': 'other_shift_missing'}
     assert set(out) <= set(pa.UNLINKED_REASONS)
     empty = pa.unlinked_reasons(unl.iloc[:0], trach, ecmo, pre, icu)
     assert len(empty) == 0
+
+def test_relink_time0_moves_only_time0_rows_cut_by_the_shift_attending_to_the_next_free_shift():
+    # plan 261214 A (Casey 12/01: keep the 42 rows), the rule the SUP hour-48 rows already follow
+    T = lambda s: pd.Timestamp(s)
+    unl = pd.DataFrame(dict(hospitalizations_joined_id=['mv', 'taken', 'none', 'trach', 'shiftrow', 'icu'],
+                            date=T('2020-03-03'), prone_phase=['time0', 'time0', 'time0', 'time0', 'shift', 'time0']))
+    reasons = np.array(['shift_attending_fails_base_rule', 'shift_attending_fails_base_rule', 'no_attending', 'trach_shift_or_later',
+                        'shift_attending_fails_base_rule', 'no_icu_imv_hour_in_shift'], dtype=object)
+    keys = pd.DataFrame(dict(hospitalizations_joined_id=['mv', 'mv', 'mv', 'taken', 'trach', 'shiftrow', 'icu', 'none'],
+                             date=[T('2020-03-02'), T('2020-03-05'), T('2020-03-04'), T('2020-03-04'), T('2020-03-04'), T('2020-03-04'), T('2020-03-04'), T('2020-03-03')]))
+    # 'mv': its earlier shift (03-02) is ignored and the NEXT one is 03-04, not 03-05; 'none': its only shift row is the same date (a row never stays put)
+    occupied = pd.DataFrame(dict(hospitalizations_joined_id=['taken'], date=[T('2020-03-04')]))
+    new_date, status = pa.relink_time0_to_next_shift(unl, reasons, keys, occupied)
+    assert dict(zip(unl['hospitalizations_joined_id'], status)) == {'mv': 'moved', 'taken': 'next_shift_taken', 'none': 'no_later_shift', 'trach': 'not_moved',
+                                                                   'shiftrow': 'not_moved', 'icu': 'moved'}
+    assert new_date.iloc[0] == T('2020-03-04') and new_date.iloc[5] == T('2020-03-04') and new_date.iloc[[1, 2, 3, 4]].isna().all()
+    assert set(pa.RELINK_REASONS) < set(pa.UNLINKED_REASONS)
+    nd, st = pa.relink_time0_to_next_shift(unl.iloc[:0], reasons[:0], keys, occupied)
+    assert len(nd) == 0 and len(st) == 0
 
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]

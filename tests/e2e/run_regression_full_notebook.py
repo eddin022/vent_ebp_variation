@@ -26,6 +26,8 @@ for (p in c({', '.join(json.dumps(x) for x in LIBS)})) if (requireNamespace(p, q
 file.copy("{fp(os.path.join(REPO, 'ebp_model_diagnostics.R'))}", file.path(tempdir(), "ebp_model_diagnostics.R"))   # the notebook sources it from its working directory
 file.copy("{fp(os.path.join(REPO, 'pool_variance_ci.R'))}", file.path(tempdir(), "pool_variance_ci.R"))           # sourced by summarize_model (the profile intervals)
 setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
+file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'cohort_flow_counts.csv'))}", output_box_path)   # the wrangler's flow counts (the cohort flow figure)
+dir.create(file.path(output_box_path, "ebp_diagnostics")); file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'ebp_diagnostics', '17_check_counts.csv'))}", file.path(output_box_path, "ebp_diagnostics"))   # the wrangler's check counts (the cross-checks)
 config <- list(data = list(file = "{fp(PARQUET)}"), parallel = list(omp_num_threads = 1, mkl_num_threads = 1, openblas_num_threads = 1, veclib_maximum_threads = 1, numexpr_num_threads = 1))
 Ops.stubplot <- function(e1, e2) e1                      # stand-in for patchwork's plot arithmetic
 .ggsave_real <- ggplot2::ggsave                          # the plot checks below save with the real ggsave (with or without patchwork)
@@ -57,7 +59,7 @@ pa <- provider_proportion_plot(data = prone_all_data[[1]], outcome = !!sym("pron
 pb <- random_effect_aor(data = prone_all_re, re_group_name = "prov_npi_shifted", aor_col_name = "AOR", aor_ci_low_name = "CI_lower", aor_ci_up_name = "CI_upper", plot_title = "t", x_axis_name = "Provider", figure_name = file.path(tempdir(), "a.tiff")); cat("AOR plot ok\\n")
 res <- do.call(rbind, lapply(model_summaries, function(s) data.frame(model = substr(s$model_name, 1, 70), MOR = round(s$mor, 2), ICC = round(s$icc, 3), adherence = round(s$baseline_prob, 2), days = s$n_observations, providers = s$n_providers, singular = s$singular_fits)))
 print(res, row.names = FALSE)
-stopifnot(nrow(res) >= {14 if os.environ.get('EBP_SENSITIVITIES') == '1' else 9}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
+stopifnot(nrow(res) >= {15 if os.environ.get('EBP_SENSITIVITIES') == '1' else 9}, all(is.finite(res$MOR)), all(res$providers >= 2), file.exists(file.path(output_box_path, "comprehensive_model_summary.html")))
 # the profile intervals (plans/261116.md Phase 3): every summary carries the method and finite bounds around its point, or a printed failure
 for (s in model_summaries) {{
   stopifnot(grepl("profile likelihood", s$interval_method), !is.null(s$icc_logit_pooled), !is.null(s$ci_n_failed))
@@ -82,12 +84,29 @@ stopifnot(all(c("SUP daily: 2011-2021", "SUP daily: 2022-2025") %in% fv$model_na
           file.exists(file.path(output_box_path, "sup_daily_by_hospital_year.csv")), file.exists(file.path(output_box_path, "sup_daily_early_model.html")))
 if (sens_on("sup_pooled_levels")) stopifnot(file.exists(file.path(output_box_path, "for_nick", "sup_pooled_levels_merged.csv")),
                                             sum(grepl("sensitivity: sparse race", res$model)) == 2)
+# plan 261214: Figure 1 carries the table columns; Figure 3; the SUP pooling diagnostics and the no-ICU-type sensitivity
+stopifnot(all(c("icc_lo", "icc_hi", "adherence", "nnt", "rows") %in% names(fv)), file.exists(file.path(output_box_path, "figure3_prone_initial_fixed_effects.png")),
+          file.exists(file.path(output_box_path, "ebp_diagnostics", "15_sup_daily_fe_by_imputation.csv")),
+          file.exists(file.path(output_box_path, "ebp_diagnostics", "16_sup_daily_level_counts.csv")))
+.lc <- read.csv(file.path(output_box_path, "ebp_diagnostics", "16_sup_daily_level_counts.csv"))
+stopifnot(!any(grepl("^[1-9]$", as.character(.lc$rows))), !any(grepl("^[1-9]$", as.character(.lc$credited))))
+if (sens_on("sup_no_icu_type")) stopifnot(sum(grepl("sensitivity: no ICU-type term", res$model)) == 1,
+                                          any(grepl("no ICU-type term", read.csv(file.path(output_box_path, "ebp_diagnostics", "15_sup_daily_fe_by_imputation.csv"))$model)))
+.fl <- read.csv(file.path(output_box_path, "figure_cohort_flow_values.csv"), colClasses = "character")
+stopifnot(file.exists(file.path(output_box_path, "figure_cohort_flow.png")), nrow(.fl) >= 6, !any(grepl("^[1-9]$", unlist(.fl[, -1]))),
+          as.numeric(.fl$rows[.fl$model == "Prone: Initial"]) == nrow(prone_initial_data[[1]]))
+.xc <- read.csv(file.path(output_box_path, "ebp_diagnostics", "18_cross_checks.csv"), stringsAsFactors = FALSE)
+if (any(.xc$status == "FAIL")) {{ print(.xc[.xc$status == "FAIL", ]); stop("cross-checks failed on the mini CLIF") }}
+stopifnot(sum(.xc$status == "PASS") >= 50, file.exists(file.path(output_box_path, "ebp_diagnostics", "19_covariate_units.csv")),
+          file.exists(file.path(output_box_path, "ebp_diagnostics", "20_forest_plot_axes.csv")))
+cat(sprintf("cross-checks: %d PASS, %d NOT_CHECKABLE, 0 FAIL\n", sum(.xc$status == "PASS"), sum(.xc$status == "NOT_CHECKABLE")))
+cat("12/14 outputs ok: Figure 1 table columns, Figure 3, SUP pooling diagnostics, cohort flow figure, cross-checks\n")
 cat("11/25 outputs ok: SUP daily primary, supplement figure, daily by-hospital table\n")
 rv <- read.csv(file.path(output_box_path, "rates_by_year_values.csv"))
 stopifnot(all(rv$adjusted >= 0 & rv$adjusted <= 1, na.rm = TRUE), !any(grepl("^[1-9]$", as.character(rv$rows))), !any(grepl("^[1-9]$", as.character(rv$credited))))
 cat("11/24 outputs ok: race table, rates by year, eight rows on the MOR figure\n")
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
-for (.f in c("summary_figure_attending_variation_supplement.png", "rates_by_year_all.png", "for_nick/sup_pooled_levels_merged.csv", "sup_daily_late_model.html", "sup_late_model.html"))
+for (.f in c("summary_figure_attending_variation_supplement.png", "rates_by_year_all.png", "figure3_prone_initial_fixed_effects.png", "figure_cohort_flow.png", "ebp_diagnostics/18_cross_checks.csv", "ebp_diagnostics/19_covariate_units.csv", "ebp_diagnostics/20_forest_plot_axes.csv", "ebp_diagnostics/15_sup_daily_fe_by_imputation.csv", "ebp_diagnostics/16_sup_daily_level_counts.csv", "for_nick/sup_pooled_levels_merged.csv", "sup_daily_late_model.html", "sup_late_model.html"))
   if (file.exists(file.path(output_box_path, .f))) file.copy(file.path(output_box_path, .f), file.path("{fp(os.path.join(HERE, '_work'))}", paste0("sim_", basename(.f))), overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{

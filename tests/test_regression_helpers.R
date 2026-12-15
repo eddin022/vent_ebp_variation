@@ -220,7 +220,7 @@ check(grepl("profile-likelihood", h, fixed = TRUE) && !grepl("Wald", h, fixed = 
 # ---- sensitivity switches (Nick 11/13 named ON; everything else OFF, Casey 11/17) ------------------------------------------------------------------------------------------------
 sw <- new.env(); quiet(eval(parse(text = cell_with("run_sensitivity_analyses <- ")), envir = sw))
 on <- names(sw$SENS)[sw$SENS]
-check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_by_hospital", "sup_pooled_levels", "prone_a1_owner", "sbt_nonps4", "hyper_first_controlled")),
+check(setequal(on, c("prone_t48", "prone_lowfio2", "prone_no_transfers", "sup_by_hospital", "sup_pooled_levels", "sup_no_icu_type", "prone_a1_owner", "sbt_nonps4", "hyper_first_controlled")),
       paste("switches ON (Nick 11/13, 11/24 and 11/25):", paste(on, collapse = ", ")))
 check(!any(c("sup_from_2022", "prone_shift_only", "sup_daily") %in% names(sw$SENS)),
       "retired: from 2022 (11/24, the 2022-2025 era), shift only (11/24, Prone: Subsequent), SUP daily (11/25, now the primary SUP model)")
@@ -414,5 +414,76 @@ check(identical(pl$dropped_vars, "covid"), "COVID is dropped when one of its lev
 check(nrow(pl$merged[pl$merged$variable == "hospital_id", ]) == 0 && !("icu_type" %in% pl$merged$variable), "levels with enough rows and variation are kept; a one-level factor is left alone")
 check(all(pl$merged$reason[pl$merged$level == "Asian"] == "fewer than 50 rows") && all(pl$merged$reason[pl$merged$level == "AIAN"] == "no uncredited rows"), "the reason is recorded")
 check(grepl('sens_on("sup_pooled_levels")', src_all, fixed = TRUE) && grepl("sup_pooled_levels_merged.csv", src_all, fixed = TRUE), "the pooled sensitivity runs on its switch and writes the merged levels")
+
+# ---- plan 261214 B1: a LONE sparse level merges with the smallest other non-reference level (261130 only renamed it) ------------------------------------------------------------------
+mkl <- function() {
+  hosp <- factor(c(rep("H1", 280), rep("H2", 200), rep("H3", 85), rep("H4", 30)), levels = c("H1", "H2", "H3", "H4"))
+  icu  <- factor(c(rep("medical", 575), rep("mixed", 20)), levels = c("medical", "mixed"))
+  data.frame(race_category = factor("White"), hospital_id = hosp, icu_type = icu, covid = factor(rep(c("TRUE", "FALSE"), length.out = 595)),
+             sup_daily = factor(rep(c(TRUE, FALSE, TRUE), length.out = 595), levels = c(FALSE, TRUE)), prov_npi_shifted = factor(sample(letters, 595, TRUE)))
+}
+l1 <- mkl(); pl1 <- pe$pool_sparse_levels(list(l1, l1), outcome = "sup_daily")
+check(identical(levels(pl1$data[[1]]$hospital_id), c("H1", "H2", "Pooled: H3 + H4")) && sum(pl1$data[[1]]$hospital_id == "Pooled: H3 + H4") == 115,
+      "a lone sparse hospital (H4, 30 rows) merges with the smallest other non-reference hospital (H3), not with the reference")
+check(all(pl1$merged$merged_into[pl1$merged$variable == "hospital_id"] == "Pooled: H3 + H4") && setequal(pl1$merged$level[pl1$merged$variable == "hospital_id"], c("H3", "H4")),
+      "both merged levels are listed with the level they went into")
+check("icu_type" %in% pl1$dropped_vars && identical(levels(pl1$data[[1]]$icu_type), c("medical", "mixed")),
+      "a lone sparse level with no other non-reference level drops the variable from the fit (the data are left as they are)")
+check(identical(levels(pl$data[[1]]$race_category), c("White", "Black", "Pooled: sparse race levels")) && all(pl$merged$merged_into[pl$merged$variable == "race_category"] == "Pooled: sparse race levels"),
+      "two or more sparse levels still form one pooled level")
+
+# ---- plan 261214 B2: terms per imputed fit ----------------------------------------------------------------------------------------------------------------------------------------
+suppressPackageStartupMessages(library(lme4))
+set.seed(9)
+fx <- data.frame(g = factor(rep(1:20, each = 15)), x = rnorm(300)); fx$y <- rbinom(300, 1, plogis(0.3 * fx$x + rnorm(20, 0, 0.5)[fx$g]))
+fits <- lapply(1:2, function(i) suppressMessages(glmer(y ~ x + (1 | g), data = fx, family = binomial)))
+fbi <- pe$fe_by_imputation(fits, "toy")
+check(nrow(fbi) == 4 && identical(names(fbi), c("model", "fit", "term", "log_or", "se", "convergence_messages", "singular")) && all(fbi$se > 0),
+      "fe_by_imputation gives each term's log OR and SE in each fit, with the convergence and singular flags")
+check(grepl('sens_on("sup_no_icu_type")', src_all, fixed = TRUE) && grepl('setdiff(explanatory_vars, "icu_type")', src_all, fixed = TRUE) &&
+      grepl("15_sup_daily_fe_by_imputation.csv", src_all, fixed = TRUE) && grepl("16_sup_daily_level_counts.csv", src_all, fixed = TRUE),
+      "the no-ICU-type sensitivity drops only the ICU term; the two SUP daily diagnostics are written")
+check(grepl("figure3_prone_initial_fixed_effects.png", src_all, fixed = TRUE), "Figure 3 (Prone: Initial fixed effects) is saved as PNG")
+check(grepl('"SUP daily: 2011-2021"          = "Stress ulcer prophylaxis (daily), 2011-2021"', src_all, fixed = TRUE) && !grepl('<- "Main model"', src_all, fixed = TRUE),
+      "the daily SUP rows say daily in the figures; the rates legend has plain names")
+
+# Plan 261214 (Figure 3): the forest plot never drops a value silently. Made-up ORs of the size seen in the real Prone: Initial fit (pH 8 with CI to 30, COVID 6.6).
+suppressPackageStartupMessages({library(ggplot2); library(patchwork)})
+fpe <- new.env(); quiet(eval(parse(text = cell_with("create_forest_plot <- function")), envir = fpe))
+fe_toy <- data.frame(Term = c("(Intercept)", "Age (per decade)", "pH Min (per 0.1)", "SARS-CoV-2", "Hospital 4", "Year: 2020"),
+                     OR = c(0.5, 0.9, 8, 6.6, 2.5, 2.5), Lower_CI = c(0.3, 0.8, 2.2, 4.2, 0.67, 1.3), Upper_CI = c(0.9, 1.0, 30, 10.3, 9.6, 4.6))
+fp_msgs <- function(...) { m <- character(0); withCallingHandlers(invisible(fpe$create_forest_plot(fe_toy, filename = tempfile(fileext = ".png"), ...)),
+                                                                   message = function(e) { m <<- c(m, conditionMessage(e)); invokeRestart("muffleMessage") },
+                                                                   warning = function(w) stop("forest plot warning: ", conditionMessage(w))); m }
+m_lin <- fp_msgs(main_breaks = c(0, 2.5, 5), main_limits = c(0, 5), year_breaks = c(0, 5), year_limits = c(0, 25))
+check(any(grepl("drawn at the axis edge: .*pH Min.*SARS-CoV-2.*Hospital 4", m_lin)), "on a fixed linear axis the values beyond it are drawn at the edge and named, not dropped")
+m_log <- fp_msgs(log_x = TRUE)
+check(!any(grepl("axis edge", m_log)) && any(grepl("Plot saved", m_log)), "on the log axis fitted to the data (Figure 3) nothing is cut and there is no ggplot warning")
+check(grepl("log_x          = TRUE", src_all, fixed = TRUE), "Figure 3 uses the log axis")
+check(length(fpe$forest_axis_log) == 2 && fpe$forest_axis_log[[1]]$terms_at_edge[1] != "" && all(fpe$forest_axis_log[[2]]$terms_at_edge == "") &&
+      fpe$forest_axis_log[[2]]$axis[1] == "log10, fitted to the data", "every forest plot records its axis and the terms at its edge (20_forest_plot_axes.csv)")
+
+# Plan 261214 (Casey 12/14): pH is per 0.1 unit in every model (the notebook's own scaling cell on toy data); the reference hospital is shown in every model's
+# OR table and forest plot; the cohort flow figure reads the wrangler's counts and stops when they are missing.
+pe <- new.env(); pe$data <- data.frame(age = 60, bmi = 25, sf_ratio = 300, prone_sf_ratio = 200, prone_bmi = 30, sup_bmi = 28, sup_sf_ratio = 250, laps2 = c(50, 90),
+                                       elix_vw = c(3, 9), ph = 7.30, prone_ph = 7.20, prone_ph_t48 = 7.25, sup_ph = 7.35)
+quiet(eval(parse(text = cell_with("# Cap BMI to plausible clinical range before MICE")), envir = pe))
+check(all.equal(pe$data$ph, c(73, 73)) && all.equal(pe$data$prone_ph, c(72, 72)) && all.equal(pe$data$prone_ph_t48, c(72.5, 72.5)) && all.equal(pe$data$sup_ph, c(73.5, 73.5)),
+      "every pH column a model uses is multiplied by 10 before scaling (OR per 0.1 pH unit)")
+pu <- new.env(); set.seed(3)
+pu$data <- data.frame(age = runif(40, 20, 90), bmi = 27, sf_ratio = 250, prone_sf_ratio = 200, prone_bmi = 30, sup_bmi = 28, sup_sf_ratio = 250, laps2 = runif(40, 40, 120),
+                      elix_vw = runif(40, 0, 20), ph = c(rep(73, 39), NA), pco2 = 45, prone_ph = 7.2, sup_ph = 7.35)      # shift pH stored x10 (73): must FAIL
+quiet(eval(parse(text = cell_with("# Cap BMI to plausible clinical range before MICE")), envir = pu))
+.cu <- setNames(pu$covariate_units$status, pu$covariate_units$variable)
+check(.cu[["ph"]] == "FAIL" && .cu[["sup_ph"]] == "PASS" && .cu[["age"]] == "PASS" && .cu[["prone_pco2"]] == "NOT_IN_DATA" &&
+      isTRUE(all.equal(pu$covariate_units$model_median[pu$covariate_units$variable == "sup_ph"], 73.5)),
+      "19_covariate_units: a pH stored in other units fails the plausibility check; the model values are the raw x 10")
+check(grepl('"ph"                                                     = "pH Min (per 0.1)"', src_all, fixed = TRUE) && !grepl("pH Min (per unit)", src_all, fixed = TRUE),
+      "the pH term is labeled per 0.1")
+.ref_lines <- regmatches(src_all, gregexpr("[a-z_]+_reference_rows <- c\\([^)]*\\)", src_all))[[1]]
+check(length(.ref_lines) == 11 && all(grepl('"Hospital Ref"', .ref_lines, fixed = TRUE)), "all 11 models list the reference hospital among their reference rows")
+.flow <- cell_with("# Cohort flow figure (plan 261214")
+check(grepl('stop("cohort flow: ", flow_file, " not found', .flow, fixed = TRUE) && grepl("primary_models[[key]]$data[[1]]", .flow, fixed = TRUE),
+      "the cohort flow figure stops without the wrangler's counts and counts each model box from its own analytic sample")
 
 cat(sprintf("%d R checks passed\n", n_pass))

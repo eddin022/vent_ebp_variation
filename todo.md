@@ -35,7 +35,17 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] DST test for the daily SUP window (naive wall-clock: no change needed).
 - [x] Kept: the row-type term in Prone: All; the 48 h timeout as the priority sensitivity; Prone: Subsequent = every shift row; a preemptive prone keeps its Time 0 credit.
 - [ ] Casey: commit, back up the 261125 parquet, run the final pipeline, read the unlinked-row examples (decide if the reason is not "no ICU IMV hour"), set up next week's meeting.
-- [ ] Final summary page for that meeting; ask Nick about the SUP credit window (24 h vs 48 h).
+- [x] Final results page from 261130 (https://claude.ai/artifact/U8Damh3zqUetgEVSEjGumG); the SUP credit window settled at 48 h (Casey 12/01).
+
+## Done 12/14 (Casey's 12/01 comments on the 261130 page; plan `plans/261214.md`; tested on hand-built cases and the mini CLIF dry runs, not yet rerun on real data)
+
+- [x] The 42 Time 0 rows with no shift row (shift attending fails the base rule, no attending, gas before the ICU hours) are moved to the hospitalization's next shift row (`prone_audit.relink_time0_to_next_shift`); moved / not moved counts in the prone flow table. Reason renamed `shift_attending_fails_base_rule`.
+- [x] SUP pooling: a lone sparse level merges with the smallest other non-reference level (the variable is dropped when there is none); per-imputation fixed effects (`ebp_diagnostics/15_sup_daily_fe_by_imputation.csv`); level counts per era (`16_sup_daily_level_counts.csv`, rate bands); SUP daily 2011-2021 without the ICU-type term (`sup_no_icu_type`).
+- [x] Figure 1 = the MOR | ICC figure (ATS abstract style) with a results table beside it (MOR and ICC with 95% CI, adherence, NNT, rows); SUP labels say "(daily)"; the rates legend names; Figure 3 = Prone: Initial fixed effects (`figure3_prone_initial_fixed_effects.png` / `.pdf`). Race table to the supplement (`methods_draft.md`).
+- [x] Pre-commit review (12/14): Figure 3 on a log axis fitted to the data (the 0-5 axis had silently dropped pH, SARS-CoV-2 and four hospital intervals); every forest plot names a value beyond its axis; the relink exercised in the mini CLIF; NNT footnote, race section, prone docs, diagnostics README.
+- [x] Casey 12/14: pH per 0.1 unit; the reference hospital in every OR table and forest plot; the cohort flow figure (`figure_cohort_flow.png`); Table 1 = the analytic cohort in one Overall column (`table1_cohort.html`), the by-mortality tables S1-S3 with small cells suppressed.
+- [x] Aggregate check files for checking the work after the site run (no PHI): `ebp_diagnostics/17_check_counts.csv` (wrangler gates, relink detail, Table 1 counts), `18_cross_checks.csv` (PASS / FAIL between the wrangler, Table 1, the flow figure, Figure 1, Figure 3 and the models), `19_covariate_units.csv` (unit plausibility, pH x 10), `20_forest_plot_axes.csv`.
+- [ ] Casey: commit, run the pipeline on the site server, send back `ebp_diagnostics/17`-`20` (every cross-check should PASS), read diagnostics 15 / 16 and the no-ICU-type MOR for the pooling question; check Figure 3, the flow figure and Table 1.
 
 ## First site run (needs the real data)
 

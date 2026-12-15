@@ -32,6 +32,7 @@ for k in range(1,N+1):
         adt.append(dict(hospitalizations_joined_id=h,in_dttm=t0-pd.Timedelta(hours=10),out_dttm=t0-pd.Timedelta(hours=8),location_category='procedural',location_type=None,hospital_id='H1'))
     days=sorted({t.tz_convert(TZ).normalize() for t in times})
     day_prov={d:int(rng.integers(0,NP)) for d in days}
+    handover={d for j,d in enumerate(days) if j>=1 and (3*k+j)%13==0}         # plan 261214 A: R0 (never on a first shift, so it fails the base rule) holds 07:00-08:59 of these later shifts; the shift is cut and a Time 0 gas drawn there (by a Q attending) is moved to the next shift row. Deterministic: no rng draw, the rest of the data is unchanged
     psdays={d for d in days[1:] if rng.random()<plogis(-.4+eff_sbt[day_prov[d]])}      # pressure-support days (a charted trial) with no set tidal volume; the attending's tendency decides how often (the PS/PEEP limits are no longer applied)
     aclow={d for d in days[1:] if d not in psdays and rng.random()<.35}   # low FiO2/PEEP on a volume mode: SBT-eligible but no charted trial
     ps_val={d:(5. if rng.random()<plogis(.3+eff_sbt[day_prov[d]]) else 14.) for d in days}   # low support (SBT-like) vs higher support
@@ -50,7 +51,7 @@ for k in range(1,N+1):
         hourly.append(dict(hospitalizations_joined_id=h,recorded_date=loc.date(),recorded_hour=loc.hour,device_category=('IMV' if k%7==0 else 'imv'),vent_episode_id='1',vent_episode_duration_hours=float(hrs),location_category=('ICU' if k%7==0 else 'icu'),ibw=60.,hospital_id=hid if n_t<30 else hid_late,fio2_set=.4 if low else .8,peep_set=5. if low else 8.))
         sdn=dn if loc.hour>=7 else dn-pd.Timedelta(days=1)            # 7a-7a: the shifted provider column
         pidx=day_prov.get(sdn,day_prov[days[0]])
-        prov.append(dict(hospitalizations_joined_id=h,hospitalization_id=h+'_1',recorded_date=loc.date(),recorded_hour=loc.hour,prov_npi_shifted=f'Q{pidx}',prov_name_shifted='n',prov_spec_shifted='pulm'))
+        prov.append(dict(hospitalizations_joined_id=h,hospitalization_id=h+'_1',recorded_date=loc.date(),recorded_hour=loc.hour,prov_npi_shifted=('R0' if (sdn in handover and loc.hour in (7,8)) else f'Q{pidx}'),prov_name_shifted='n',prov_spec_shifted='pulm'))
     if rng.random()<.8 and not trach_start and trach_at is None:         # extubated to a nasal cannula within the hour after the last IMV record
         resp.append(dict(hospitalizations_joined_id=h,recorded_dttm=times[-1]+pd.Timedelta(hours=1),device_category='Nasal Cannula',tracheostomy=0,tidal_volume_set=np.nan,tidal_volume_obs=np.nan,fio2_set=.4,peep_set=np.nan,mode_category=None,mode_name=None,pressure_support_set=np.nan))
     for d in days:

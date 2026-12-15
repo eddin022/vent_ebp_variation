@@ -48,6 +48,34 @@ def test_the_three_prone_samples():
     assert i.tolist() == [True, False, True, False, False] and s.tolist() == [False, True, False, False, True] and ((i | s) == a).all()
 
 
+
+def test_cohort_flow_table_suppresses_small_counts_and_small_steps():
+    # plan 261214: the cohort flow counts; a step that removes 1-9 is suppressed and the next exclusion is measured from the last shown count
+    steps = [dict(step='a', label='A', n_hospitalizations=1000),
+             dict(step='b', label='B', n_hospitalizations=800, n_shifts=5000, n_attendings=50),
+             dict(step='c', label='C', n_hospitalizations=795, n_shifts=4000, n_attendings=50),
+             dict(step='d', label='D', n_hospitalizations=700, n_shifts=3995, n_attendings=7, n_patients=650)]
+    t = ebpd.cohort_flow_table(steps).set_index('step')
+    assert t.loc['a', 'n_hospitalizations'] == 1000 and t.loc['a', 'excluded_hospitalizations'] == '' and t.loc['a', 'n_shifts'] == ''
+    assert t.loc['b', 'excluded_hospitalizations'] == 200 and t.loc['b', 'excluded_shifts'] == ''
+    assert t.loc['c', 'n_hospitalizations'] == 'suppressed' and t.loc['c', 'n_shifts'] == 4000 and t.loc['c', 'excluded_attendings'] == 0
+    assert t.loc['d', 'n_hospitalizations'] == 700 and t.loc['d', 'excluded_hospitalizations'] == 100       # against B, the last shown count
+    assert t.loc['d', 'n_shifts'] == 'suppressed' and t.loc['d', 'n_attendings'] == '<10' and t.loc['d', 'n_patients'] == 650
+
+
+
+def test_check_counts_cover_every_gate_and_hide_small_counts():
+    # plan 261214 (Casey 12/14): 17_check_counts.csv, the counts the regression notebook's cross-checks compare with
+    df = _df().assign(hospitalizations_joined_id=['h1', 'h1', 'h2', 'h3', 'h4'], prov_npi_shifted='P', sbt_eligible=True, sbt_performed=False)
+    ebpd._CHECK_COUNTS.clear()
+    ebpd.record_check('relink', 'moved:total', 22); ebpd.record_check('relink', 'moved:total', 23); ebpd.record_check('table1', 'stays:total', 4)
+    defs, _ = ebpd.ebp_definitions(df)
+    t = ebpd.table_check_counts(df, defs).set_index('item')
+    assert t.loc['moved:total', 'n_value'] == 23 and t.loc['stays:total', 'n_value'] == '<10'          # replaced, not duplicated; 1-9 hidden
+    assert all(f'{k}:{x}' in t.index for k in defs for x in ('rows', 'stays', 'attendings'))
+    ebpd.assert_safe(t.reset_index(), '17_check_counts.csv')
+    ebpd._CHECK_COUNTS.clear()
+
 if __name__ == '__main__':
     fns = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     for f in fns:

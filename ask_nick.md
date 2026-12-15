@@ -4,9 +4,9 @@ Status 11/11: the redesign questions (plan `plans/261110_plan.md`, questions `pl
 
 **Where the numbers are:** `output_to_box/for_nick/` (manifest `FOR_NICK.txt` lists each file and the question it answers; the attending table there has real IDs, for Nick only).
 
-## To confirm in the final summary page (after the 11/25 meeting; `meetings/261125.md`, `plans/261125.md`)
+## Nothing open after Casey's 12/01 comments on the 261130 page (plan `plans/261214.md`, gitignored)
 
-1. **SUP credit window (the supplement hour-48 models).** The 11/25 meeting summary said an attending gets SUP credit when SUP starts "within the first 24 hours". The code credits a given dose before hour 48 and dings the attending at hour 48 (Casey 11/25: keep 48 h, confirm with Nick). Since 11/25 this window only affects the supplement models; the primary SUP model is the daily model after hour 48.
+Settled 12/01 (Casey): the SUP hour-48 credit window stays 48 h; the 42 Time 0 rows with no shift row are kept (moved to the next shift row); SUP framing as on the page; race table to the supplement; main-text figures = Figure 1 (MOR | ICC as in the ATS abstract, with a results table), Figure 2 (rates by year), Figure 3 (Prone: Initial fixed effects). Still being looked into: the SUP daily 2011-2021 fixed-effect intervals (pooling diagnostics in the next run).
 
 Settled 11/25: Prone: Subsequent = every shift row after the Time 0 window (Nick); SUP = the daily model after hour 48 in two eras as the primary, the hour-48 models in the supplement (Casey); the criteria-met-owner sensitivity stays as built and a preemptive prone keeps its Time 0 credit (Casey); the row-type term stays in Prone: All; the 48 h timeout is the priority prone sensitivity, not the primary.
 

@@ -1,4 +1,4 @@
-"""JAMA-style Table 1 helpers (stratified by in-hospital mortality, HTML output).
+"""JAMA-style Table 1 helpers (stratified by in-hospital mortality, or one Overall column with strat=None; HTML output).
 
 Moved here from the retired event-triggered prone wrangler (archive/) so every cohort table uses the same formatting
 and tests: continuous variables are median (IQR) with the Wilcoxon rank-sum test; categorical variables are No. (%)
@@ -82,23 +82,49 @@ def _fmt_cont(s, decimals):
     return f"{f(s.median())} ({f(s.quantile(0.25))}–{f(s.quantile(0.75))})"
 
 
-def build_table1(df, spec, strat='mortality_inhospital', provider_col='prov_npi_shifted'):
+def _small(k, min_cell):
+    return min_cell is not None and 0 < k < min_cell
+
+
+def _cell(k, n, min_cell):
+    # No. (%), or '<10' with no percent when the count is 1..min_cell-1
+    if not n:
+        return ''
+    return f"<{min_cell}" if _small(k, min_cell) else f"{k:,} ({_fmt_pct(k, n)})"
+
+
+def build_table1(df, spec, strat='mortality_inhospital', provider_col='prov_npi_shifted', min_cell=None):
     # spec items: ('section', title) | ('cont', col, label, decimals) |
-    #             ('cat', col, label, {'order': [...]|'sort'|key function, 'labels': {raw: display}}) | ('providers',)
-    groups = [df, df[~df[strat]], df[df[strat]]]
+    #             ('cat', col, label, {'order': [...]|'sort'|key function, 'labels': {raw: display}}) | ('providers',) |
+    #             ('flag', col, label): No. (%) of rows where the boolean col is True | ('value', label, text): a row with a given text (Overall only)
+    # strat=None (plan 261214, the "who is in it" Table 1): one Overall column and no P values.
+    # min_cell (e.g. 10): counts of 1..min_cell-1 print as '<10' with no percent; within a categorical variable whose total is shown, a lone suppressed
+    # level would follow from the total, so the next smallest level is suppressed too (complementary); a flag whose complement is 1..min_cell-1 is suppressed.
+    groups = [df] if strat is None else [df, df[~df[strat]], df[df[strat]]]
     ns = [len(g) for g in groups]
+    blank = [''] * len(groups)
     rows, missing = [], []
 
     for item in spec:
         kind = item[0]
         if kind == 'section':
-            rows.append(dict(kind='section', label=item[1], vals=['', '', ''], p=''))
+            rows.append(dict(kind='section', label=item[1], vals=list(blank), p=''))
+        elif kind == 'value':
+            rows.append(dict(kind='cont', label=item[1], vals=[item[2]] + blank[1:], p=''))
+        elif kind == 'flag':
+            _, col, label = item
+            vals = []
+            for g, n in zip(groups, ns):
+                k = int(g[col].fillna(False).astype(bool).sum())
+                vals.append('suppressed' if _small(n - k, min_cell) else _cell(k, n, min_cell))
+            rows.append(dict(kind='cont', label=label, vals=vals, p=''))
         elif kind == 'cont':
             _, col, label, dec = item
-            p = wilcoxon_rank_sum_p(df.loc[~df[strat], col].dropna(), df.loc[df[strat], col].dropna())
+            p = None if strat is None else wilcoxon_rank_sum_p(df.loc[~df[strat], col].dropna(), df.loc[df[strat], col].dropna())
             rows.append(dict(kind='cont', label=label, vals=[_fmt_cont(g[col], dec) for g in groups], p=format_p(p)))
             if df[col].isna().any():
-                missing.append((label.split(',')[0], int(df[col].isna().sum()), len(df)))
+                k_miss = int(df[col].isna().sum())
+                missing.append((label.split(',')[0], f"<{min_cell}" if _small(k_miss, min_cell) else k_miss, len(df)))
         elif kind == 'cat':
             _, col, label, opts = item
             labels = opts.get('labels', {})
@@ -110,17 +136,21 @@ def build_table1(df, spec, strat='mortality_inhospital', provider_col='prov_npi_
                 cats = sorted(cats, key=order)
             elif order:
                 cats = [c for c in order if c in cats] + [c for c in cats if c not in order]
-            p, _method = categorical_p(df[col], df[strat])
-            rows.append(dict(kind='cat_header', label=label, vals=['', '', ''], p=format_p(p)))
-            for c in cats:
-                vals = []
-                for g, n in zip(groups, ns):
-                    k = int((g[col] == c).sum())
-                    vals.append(f"{k:,} ({_fmt_pct(k, n)})" if n else '')
-                rows.append(dict(kind='cat_level', label=str(labels.get(c, c)), vals=vals, p=''))
-            if df[col].isna().any():
-                vals = [f"{int(g[col].isna().sum()):,} ({_fmt_pct(int(g[col].isna().sum()), n)})" for g, n in zip(groups, ns)]
-                rows.append(dict(kind='cat_level', label='Missing', vals=vals, p=''))
+            p = None if strat is None else categorical_p(df[col], df[strat])[0]
+            rows.append(dict(kind='cat_header', label=label, vals=list(blank), p=format_p(p) if p is not None else ''))
+            lv_labels = [str(labels.get(c, c)) for c in cats] + (['Missing'] if df[col].isna().any() else [])
+            counts = [[int((g[col] == c).sum()) for c in cats] + ([int(g[col].isna().sum())] if df[col].isna().any() else []) for g in groups]
+            cells = []
+            for ks, n in zip(counts, ns):
+                hide = [_small(k, min_cell) for k in ks]
+                if sum(hide) == 1:                       # complementary: one hidden level would follow from the shown total
+                    shown = [(k, i) for i, (k, h) in enumerate(zip(ks, hide)) if not h and k > 0]
+                    if shown:
+                        hide[min(shown)[1]] = True
+                cells.append([(f"<{min_cell}" if _small(k, min_cell) else 'suppressed') if h else (f"{k:,} ({_fmt_pct(k, n)})" if n else '')
+                              for k, h in zip(ks, hide)])
+            for j, lab in enumerate(lv_labels):
+                rows.append(dict(kind='cat_level', label=lab, vals=[c[j] for c in cells], p=''))
         elif kind == 'providers':
             per = [g.groupby(provider_col).size() for g in groups]
             rows.append(dict(kind='cont', label='Providers, No.', vals=[f"{p_.size:,}" for p_ in per], p=''))
@@ -131,9 +161,11 @@ def build_table1(df, spec, strat='mortality_inhospital', provider_col='prov_npi_
 
 
 def rows_to_df(rows, ns):
-    cols = [f"{c} (n = {n:,})" for c, n in zip(COL_LABELS, ns)]
-    out = pd.DataFrame([[r['label']] + r['vals'] + [r['p']] for r in rows],
-                       columns=['Characteristic'] + cols + ['P value'])
+    labels = COL_LABELS[:len(ns)]
+    cols = [f"{c} (n = {n:,})" for c, n in zip(labels, ns)]
+    show_p = len(ns) > 1
+    out = pd.DataFrame([[r['label']] + r['vals'] + ([r['p']] if show_p else []) for r in rows],
+                       columns=['Characteristic'] + cols + (['P value'] if show_p else []))
     return out
 
 
@@ -141,23 +173,27 @@ def render_table1_html(title, rows, ns, missing, abbreviations, notes, subtitle=
     # JAMA-style: bold title, thick top rule, thin rule under the header, thick bottom rule, footnotes below.
     # Returns an HTML fragment (<style> + <div>) whose CSS is scoped to .t1wrap.
     e = html.escape
+    show_p = len(ns) > 1                                 # one Overall column (strat=None): no P values
+    pth = "<th class='num'>P value<sup>a</sup></th>" if show_p else ''
     head = ''.join(f"<th class='num'>{e(c)}<br><span class='n'>(n = {n:,})</span></th>" for c, n in zip(COL_LABELS, ns))
     body = []
     for r in rows:
         cls = {'section': 'section', 'cat_header': 'cathead', 'cat_level': 'catlevel', 'cont': 'cont'}[r['kind']]
         if r['kind'] == 'section':
-            body.append(f"<tr class='section'><td colspan='5'>{e(r['label'])}</td></tr>")
+            body.append(f"<tr class='section'><td colspan='{len(ns) + 1 + show_p}'>{e(r['label'])}</td></tr>")
             continue
         cells = ''.join(f"<td class='num'>{e(v)}</td>" for v in r['vals'])
-        body.append(f"<tr class='{cls}'><td class='label'>{e(r['label'])}</td>{cells}<td class='num p'>{e(r['p'])}</td></tr>")
+        pcell = f"<td class='num p'>{e(r['p'])}</td>" if show_p else ''
+        body.append(f"<tr class='{cls}'><td class='label'>{e(r['label'])}</td>{cells}{pcell}</tr>")
     foot = []
     if abbreviations:
         foot.append("<p><b>Abbreviations:</b> " + e('; '.join(abbreviations)) + ".</p>")
-    foot.append(f"<p><sup>a</sup> {e(P_METHOD_NOTE)}</p>")
+    if show_p:
+        foot.append(f"<p><sup>a</sup> {e(P_METHOD_NOTE)}</p>")
     for n_ in notes:
         foot.append(f"<p>{e(n_)}</p>")
     if missing:
-        items = '; '.join(f"{e(l)}, {k:,} ({_fmt_pct(k, tot)}%)" for l, k, tot in missing)
+        items = '; '.join(f"{e(l)}, {e(k)}" if isinstance(k, str) else f"{e(l)}, {k:,} ({_fmt_pct(k, tot)}%)" for l, k, tot in missing)
         foot.append(f"<p><b>Missing data</b> (overall; before imputation): {items}.</p>")
     # Every rule is scoped to .t1wrap so displaying the table inline cannot restyle the rest of the notebook
     css = """
@@ -181,7 +217,7 @@ def render_table1_html(title, rows, ns, missing, abbreviations, notes, subtitle=
     """
     fragment = (f"<style>{css}</style><div class='t1wrap'><h1>{e(title)}</h1>"
                 + (f"<p class='sub'>{e(subtitle)}</p>" if subtitle else '')
-                + f"<table><thead><tr><th>Characteristic</th>{head}<th class='num'>P value<sup>a</sup></th></tr></thead>"
+                + f"<table><thead><tr><th>Characteristic</th>{head}{pth}</tr></thead>"
                   f"<tbody>{''.join(body)}</tbody></table><div class='foot'>{''.join(foot)}</div></div>")
     return fragment
 

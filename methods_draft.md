@@ -30,6 +30,7 @@ Excluded:
 **Time 0 attribution.** The row belongs to the attending at the gas where the criteria were met. If a different attending proned the patient, that attending owns the row and the credit, and the first attending is not penalized.
 
 - A Time 0 row whose owning attending fails the 25-encounter rule is excluded: 204 rows in 261119 (Nick accepted this, 11/13).
+- A Time 0 row whose own shift has no row in the shift table because that shift's attending (at its first ventilated hour) fails the 25-encounter rule, no attending is recorded, or the gas was drawn before the ICU hours is moved to the hospitalization's next shift row (42 rows in 261125; Casey 12/01: keep them). Its owner, credit and gas-time covariates are unchanged; the shift-level fields (ICU type, LAPS2) come from the shift it lands on. A row is dropped and counted when that next shift already holds a prone row or the stay has no later shift.
 - In 261125, 316 of the 1,042 Time 0 credits went to a different attending, and 537 credited rows (52%) were proned before the criteria-met gas. A prone session started before the criteria were met still counts as credit, given to the attending who proned (Casey 11/25: an attending who proned early, likely knowing the patient had ARDS, made the decision).
 - A sensitivity analysis gives every Time 0 row and its credit to the attending at the criteria-met gas, also when the patient was proned before the gas.
 
@@ -56,17 +57,17 @@ The screen window needs at least 1 hour on a mode other than PS/CPAP (Nick 11/13
 
 A sensitivity analysis requires at least 4 of the 6 screen hours on a non-PS mode (Nick 11/24). It counts charted time only, so a window with fewer than 4 charted hours cannot pass.
 
-**Race (do not write up yet, Nick 11/24).** The race odds ratios from all eight models and the SBT counts by race (screen passed, trial given) go to Nick first.
+**Race (supplement, Casey 12/01).** The race odds ratios from all eight models and the SBT counts by race (screen passed, trial given) go to the supplement, not the main text.
 
 ## Stress ulcer prophylaxis
 
 **Primary: the daily model after hour 48 (Casey 11/25).** One row per 7 AM to 7 AM shift that starts at or after hour 48 of ventilation. The shift is adherent when a given dose (with a dose recorded) is charted in it, and it belongs to the shift's attending. Covariates are the shift's own, measured over the 24 hours before the shift's anchor. SUP was added to an order set in 2022 (Nick 11/24), so the model is fitted separately for 2011-2021 and 2022-2025. The 2022-2025 model is reported like hypoglycemia: its MOR with the profile upper bound.
 
-**Supplement: one row per hospitalization at hour 48.** One row per hospitalization still ventilated at hour 48. A given dose after intubation and before hour 48 is credited to the attending at the dose hour; no dose is attributed to the attending at hour 48. Fitted for 2011-2021, 2022-2025 and all years (MOR 1.33 in 261119). **(To confirm with Nick:** the 11/25 meeting summary described this credit window as the first 24 hours; the code uses 48 hours.)
+**Supplement: one row per hospitalization at hour 48.** One row per hospitalization still ventilated at hour 48. A given dose after intubation and before hour 48 is credited to the attending at the dose hour; no dose is attributed to the attending at hour 48. Fitted for 2011-2021, 2022-2025 and all years (MOR 1.33 in 261119). The credit window is 48 hours (confirmed by Casey 12/01; the 11/25 meeting summary had said 24).
 
 The hospital-by-year tables (daily and hour-48) show SUP rates as bands where a count is 1-9; there are no separate per-hospital models. SUP is presented as a ceiling outcome. The pre-2022 variation may partly reflect charting, not practice.
 
-**Convergence (Nick 11/25).** Where a fixed-effect level has no or almost no outcome variation (quasi-separation: pooled |log OR| > log 1000 or SE > 10), its odds ratio is reported as "cannot calculate". A sensitivity analysis refits both daily SUP models with sparse levels of race, hospital and ICU type (fewer than 50 rows, or no adherent or no non-adherent rows) pooled into one level per variable, and COVID-19 left out when one of its levels has no outcome variation; its MOR is reported next to the primary.
+**Convergence (Nick 11/25).** Where a fixed-effect level has no or almost no outcome variation (quasi-separation: pooled |log OR| > log 1000 or SE > 10), its odds ratio is reported as "cannot calculate". A sensitivity analysis refits both daily SUP models with sparse levels of race, hospital and ICU type (fewer than 50 rows, or no adherent or no non-adherent rows) pooled into one level per variable (a lone sparse level is merged with the smallest other non-reference level, and the variable is dropped when there is none), and COVID-19 left out when one of its levels has no outcome variation; its MOR is reported next to the primary. A second sensitivity refits SUP daily 2011-2021 without the ICU-type term (Casey 12/01: look into the pooling more). The per-imputation fixed effects and the row and adherent counts per race, hospital and ICU level are written as diagnostics to show where the wide fixed-effect intervals come from; the attending SD was stable across imputations in 261130 (0.481-0.483).
 
 ## Glucose
 
@@ -84,14 +85,14 @@ Both require at least one reading and at least 4 ventilated hours in the shift; 
 Each practice uses a mixed-effects logistic regression with a random intercept for the attending. The adjustment set is:
 - age, race, sex, admission year;
 - Elixhauser comorbidity (van Walraven), hospital, ICU type;
-- BMI, SpO2:FiO2 ratio, pCO2, pH, LAPS2;
+- BMI (per 5 kg/m2), SpO2:FiO2 ratio (per 10), pCO2 (per mm Hg), pH (per 0.1 unit), LAPS2 and Elixhauser (per SD);
 - COVID-19.
 
 Missing covariates were imputed by chained equations (m = 5) separately for each model sample, with the model's outcome in the imputation model and the attending left out. Estimates were pooled with Rubin's rules.
 
 **Intervals (decided with Nick 11/17):** Between-attending variation was summarized by the median odds ratio (MOR) and the intraclass correlation coefficient (ICC), both functions of the standard deviation (SD) of the attending random intercept. The SD was pooled across the imputed datasets with Rubin's rules, and the MOR and ICC were computed from the pooled SD. 95% confidence intervals were likelihood-ratio (profile) intervals for the attending SD. In each imputed dataset the interval was the set of SD values at which the deviance, with the fixed effects re-estimated at each value (the lme4 deviance function with nAGQ = 0), was within 3.84 of its minimum. The bounds were pooled across imputations by applying Rubin's rules separately to the lower and upper half-widths, then transformed to the MOR and ICC scales, which increase monotonically with the SD. When the deviance at SD 0 was within the cutoff, the lower bound was 0 (MOR 1, ICC 0); at this boundary the 3.84 cutoff is conservative. In three models these intervals agreed with the full Laplace profile likelihood to within 0.003 on the MOR scale for the two larger models and 0.02 for the smallest (Supplementary Table X).
 
-**Figures (Nick 11/24 and 11/25):** one MOR figure with the eight primary models, grouped by practice (a supplement version adds the three hour-48 SUP models), and adherence by admission year for each practice. Raw rates are shown, along with rates adjusted by marginal standardization over each model's sample. There is no site section.
+**Main text (Casey 12/01 and 12/14):** **Table 1**, who is in the study: one Overall column describing the hospitalizations of the analytic cohort, with a last section giving how many stays contribute at least one row to each model (the tables by in-hospital mortality move to the supplement as Tables S1-S3); the **cohort flow figure**, from all ventilated hospitalizations through the inclusion criteria, the attending rule and the exclusions to the analytic cohort, then each model's analytic sample (rows, stays, attendings); **Figure 1**, the eight primary models grouped by practice with the attending-level spread labeled "MOR | ICC" (as in the ATS abstract) and a results table beside it (MOR and ICC with 95% CI, adherence, NNT, rows); **Figure 2**, adherence by admission year for each practice (raw rates and rates adjusted by marginal standardization over each model's sample); **Figure 3**, the Prone: Initial fixed-effect odds ratios with 95% CIs on a log scale (reference levels as open diamonds). The supplement holds the version of Figure 1 with the three hour-48 SUP models, the race table and the sensitivity analyses. There is no site section.
 
 ## Limitations
 

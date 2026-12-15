@@ -140,9 +140,13 @@ def fio2_unit_check(fio2_series, max_median=1.5):
     return (bool(med <= max_median) if med == med else True), med
 
 
-# ---- Prone rows with no shift row (11/20 review: 157; 261125: 42 Time 0 rows for an unlisted reason; plan 261125 A3) ----
+# ---- Prone rows with no shift row (11/20 review: 157; 261125: 42 Time 0 rows for an unlisted reason; plan 261125 A3; plan 261214 A) ----
 UNLINKED_REASONS = ('trach_shift_or_later', 'ecmo_shift_or_later', 'no_icu_imv_hour_in_shift', 'age_under_18', 'hospital_unmapped_or_deleted',
-                    'no_attending', 'shift_removed_earlier', 'other_shift_missing')
+                    'no_attending', 'shift_attending_fails_base_rule', 'other_shift_missing')
+# Plan 261214 A (Casey 12/01: keep the 42 rows): a Time 0 row whose shift is missing only because of WHO was on at the shift's first hour, or because the gas came just
+# before the ICU hours, moves to the hospitalization's next shift row, as the SUP hour-48 rows already do. The excluding reasons (trach / ECMO from that shift on, age,
+# hospital) still drop the row.
+RELINK_REASONS = ('no_icu_imv_hour_in_shift', 'no_attending', 'shift_attending_fails_base_rule')
 
 
 def unlinked_reasons(unl, trach_first, ecmo_first, shifts_before_final_exclusions, icu_imv_hours, start_hour=7):
@@ -152,7 +156,9 @@ def unlinked_reasons(unl, trach_first, ecmo_first, shifts_before_final_exclusion
                                and paired with an ICU vent hour of the next shift, within the 2 h pairing window);
     age_under_18 / hospital_unmapped_or_deleted / no_attending : the shift was in the table before the final exclusions (cell "Final exclusion criteria") and
                                was removed by that filter;
-    shift_removed_earlier    : the shift has ICU IMV hours but was not in the table before the final exclusions either;
+    shift_attending_fails_base_rule : the shift has ICU IMV hours but was not in the table before the final exclusions either. The only filter before them is the
+                               base rule's inner join (cell 9): the attending at the shift's FIRST IMV hour fails the >= 25 first-shift rule or is missing, while
+                               the Time 0 row belongs to the attending at the gas or the prone start (261130: all 42 such rows);
     other_shift_missing      : none of the above (should be 0).
     unl: HOSP, date. trach_first: HOSP, trach_first_dttm. ecmo_first: HOSP, ecmo_first_dttm. shifts_before_final_exclusions: HOSP, date, age, hospital_id,
     prov_npi_shifted (one row per shift, taken just before the final exclusions). icu_imv_hours: HOSP, hour_ts (naive local). Returns a numpy array of reasons."""
@@ -175,3 +181,35 @@ def unlinked_reasons(unl, trach_first, ecmo_first, shifts_before_final_exclusion
     prov_bad = in_pre & (prov.isna() | prov.astype(str).isin(['None', 'none', 'nan'])).to_numpy()
     conds = [(tr <= u['_d']).to_numpy(), (ec <= u['_d']).to_numpy(), ~has_icu, age_bad, hosp_bad, prov_bad, ~in_pre]
     return np.select(conds, list(UNLINKED_REASONS[:-1]), default='other_shift_missing')
+
+
+def relink_time0_to_next_shift(unl, reasons, shift_keys, occupied_keys):
+    """Plan 261214 A. For the unlinked prone rows `unl` (HOSP, date, prone_phase) with their `reasons` (unlinked_reasons), move each Time 0 row whose reason is in
+    RELINK_REASONS to the hospitalization's NEXT shift row: the first (HOSP, date) of `shift_keys` (the final shift table) strictly after the row's date. The move is
+    refused when that next shift row already holds a prone row (`occupied_keys`: HOSP, date of the linked prone rows), so a Time 0 row never lands on a shift-phase
+    row and never skips past one. Shift-phase rows and the other reasons are not moved.
+    Returns (new_date, status), aligned with unl: new_date is the target date (NaT when not moved); status is 'moved', 'next_shift_taken', 'no_later_shift' or
+    'not_moved' (a shift-phase row or another reason)."""
+    n = len(unl)
+    status = np.full(n, 'not_moved', dtype=object)
+    new_date = pd.Series(pd.NaT, index=unl.index, dtype='datetime64[ns]')
+    if n == 0:
+        return new_date, status
+    u = unl[[HOSP]].copy()
+    u['_d'] = pd.to_datetime(unl['date']).dt.normalize().astype('datetime64[ns]')
+    u['_i'] = np.arange(n)
+    elig = (unl['prone_phase'].astype(str) == 'time0').to_numpy() & np.isin(np.asarray(reasons, dtype=object), RELINK_REASONS)
+    if not elig.any():
+        return new_date, status
+    k = shift_keys[[HOSP, 'date']].copy()
+    k['_next'] = pd.to_datetime(k['date']).dt.normalize().astype('datetime64[ns]')
+    k = k[[HOSP, '_next']].drop_duplicates().sort_values('_next')
+    e = pd.merge_asof(u[elig].sort_values('_d'), k, by=HOSP, left_on='_d', right_on='_next', direction='forward', allow_exact_matches=False)
+    occ = occupied_keys[[HOSP, 'date']].copy()
+    occ['_next'] = pd.to_datetime(occ['date']).dt.normalize().astype('datetime64[ns]')
+    taken = e.set_index([HOSP, '_next']).index.isin(occ.set_index([HOSP, '_next']).index)
+    st = np.where(e['_next'].isna(), 'no_later_shift', np.where(taken, 'next_shift_taken', 'moved'))
+    status[e['_i'].to_numpy()] = st
+    mv = e[st == 'moved']
+    new_date.iloc[mv['_i'].to_numpy()] = mv['_next'].to_numpy()
+    return new_date, status

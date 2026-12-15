@@ -59,3 +59,17 @@ for i,c in enumerate(cells):
 print('\ncells run:',ran,'| failed:',len(errors),errors)
 if errors: sys.exit(1)
 if hasattr(g.get('data'),'shape'): print('final data shape',g['data'].shape); g['data'].to_pickle(W+'/data.pkl')
+# plan 261214 A: the mini CLIF's R0 handover shifts (a low-volume attending at 07:00, see make_mini_clif.py) must exercise the Time 0 relink end to end
+_pfc=g['prone_fc']
+assert _pfc['prone_rows_without_a_shift_row_time0_shift_attending_fails_base_rule'] > 0 and _pfc['time0_rows_moved_to_the_next_shift_row'] > 0, 'the Time 0 relink was not exercised'
+print(f"Time 0 relink exercised: {_pfc['time0_rows_moved_to_the_next_shift_row']} rows moved")
+# plan 261214: the main Table 1 (one Overall column) and the cohort flow counts
+_ob = g['output_box_path']
+assert os.path.exists(f'{_ob}/table1_cohort.html') and 'P value' not in open(f'{_ob}/table1_cohort.html', encoding='utf-8').read()
+_cf = pd.read_csv(f'{_ob}/cohort_flow_counts.csv', dtype=str, keep_default_na=False)
+assert list(_cf['step']) == ['imv_any', 'first_episode_24h_icu', 'attending_base_rule', 'before_tracheostomy', 'before_ecmo', 'analytic_cohort']
+assert not _cf.drop(columns=['step', 'label']).isin([str(i) for i in range(1, 10)]).any().any(), 'a count of 1-9 in cohort_flow_counts.csv'
+_ck = pd.read_csv(f'{_ob}/ebp_diagnostics/17_check_counts.csv', dtype=str, keep_default_na=False)
+assert {'gate', 'relink', 'table1'} <= set(_ck['source']) and (_ck.set_index('item').loc['moved:total', 'n_value'] == _ck.set_index('item').loc['moved:landing_shift_found', 'n_value'])
+print('check counts ok:', _ck.groupby('source').size().to_dict())
+print('Table 1 (cohort) and cohort flow counts ok:', _cf.set_index('step').loc['analytic_cohort', ['n_hospitalizations', 'n_shifts', 'n_attendings', 'n_patients']].to_dict())
