@@ -14,6 +14,14 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] Attrition: drop-reason table, per-gas criteria counts, rule ladder (S0-S4), flow counts, before/after attending table for the base 25 rule (`base_rule_attending_before_after.csv`, real IDs for Nick); all of it, plus glucose counts, is collected in `output_to_box/for_nick/` with a `meaning` column per row and the manifest `FOR_NICK.txt` (`nick_outputs.py`, test `test_nick_outputs.py`), provider-table checks, hourly-table FiO2 unit check, waterfall forward-fill test.
 - [x] Tests: `tests/test_prone_phase1.py`, `test_prone_shifts.py`, `test_prone_audit.py`, `test_sbt_shifts.py`, `test_sup_shifts.py`, `test_invariants.py`, `test_oracle_shift_rows.py` / `test_oracle_sbt.py` / `test_oracle_time0.py` / `test_oracle_glucose.py` (naive independent re-implementations compared on random cohorts), `test_shift_table.py`, `test_covariates_anchor.py`, `test_glucose_view.py`, `test_waterfall_ffill.py`, `test_regression_helpers.R`, `test_docs_consistency.py`, `test_exports.py`, `test_decision_coverage.py`.
 
+## Done 12/17 (Nick's email answering Casey's comments on the 261215 page; plan `plans/261217.md`; tested on hand-built cases and the mini CLIF dry run, not yet rerun on real data)
+
+- [x] Main text: Table 1, Figure 1 cohort flow, Figure 2 MOR | ICC (NNT column dropped), Figure 3 rates by year (Figure 2 panel order, every panel with its year axis, one-line legend).
+- [x] Supplement: Table S1 (every model with the NNT and fit health), Figures S1-S8 (four panels per primary model, letters instead of titles; the old Figure 3 is S1 A), Tables S2-S9 (ORs, race included).
+- [x] Every figure as PNG, PDF and TIFF; `output_to_box/manuscript_output/{main,supplement}/` named by final number, with `MANIFEST.txt`; cross-checks 7 (files) and 8 (MORs = 261215).
+- [x] `methods_draft.md`: full paper; M Health Fairview, IRB, STROBE, PROSEVA 2014 sentence, code link; figure list; fit-health footnote.
+- [ ] Casey: `casey_to_do.md` (IRB wording vs the letter, repo visibility, final run, Box upload for Claire, reply to Nick).
+
 ## Done 11/24 (Nick's reply to the summary page; `meetings/261124.md`, `plans/261124.md`; tested on hand-built cases and the mini CLIF dry runs, not yet rerun on real data)
 
 - [x] Prone: three models, **Prone: Initial (Time 0) the primary**, Prone: Subsequent (shift rows), Prone: All (both); each its own attendings; the shift-only sensitivity is now Subsequent.
@@ -52,7 +60,10 @@ Plan for the 11/09 meeting changes: `plans/261110_plan.md` (gitignored); Nick's 
 - [x] Read 261215: 77 / 77 cross-checks and 25 / 25 integrity checks pass; flow 51,957 -> 24,666 -> 23,739 -> 21,659 -> 20,968 -> 19,418 stays.
 - [x] FIXED 12/15 (tests: equal to mitml with the same terms, toy fits with a dropped term, cross-check 6 on all 11 models; rerun `--steps regressions`). BUG: `pool_fixed_effects` (mitml 0.4-5) pooled coefficients by POSITION; SUP daily 2011-2021 had ICU "mixed specialty" (imputed rows only) in fits 1 and 5, not 2-4, so its OR table, forest plot and race row are scrambled (Black race 0.63 per fit, published 0.71 (0.15-3.49)). MOR / ICC not affected. Fix: pool by term name, "cannot calculate" for a term missing in any fit, a cross-check that every fit has the same terms; rerun the regression notebook only.
 - [x] `raw_table_profile.py`: aggregate profile of the raw tables for checking the cohort (`output_to_box/raw_profile/`).
-- [ ] Next wrangler run: split the last exclusion step (age / hospital / attending) in `cohort_flow_counts.csv`; read `raw_profile/05` and `06` for the 2,080 stays removed whole by the tracheostomy rule and the 691 by ECMO.
+- [x] Regression rerun 12/15 with the fix: 88 / 88 cross-checks pass (all 11 "matched by term name"); SUP daily 2011-2021 Black race 0.63 (0.56-0.71), ICU mixed specialty "cannot calculate" with its footnote, race CSV corrected; MORs unchanged.
+- [x] Raw profile read 12/15: its funnel equals the wrangler's (51,957; 24,666). Last step (-1,550) = hospitals mapped to 'delete' (1,673 cohort stays before the other steps; age 0, no hospital 0, no attending < 10). Tracheostomy (-2,080 whole stays): 2,047 have the first trach record before the first ICU IMV hour (1,862 in the 24 h before). ECMO (-691): 742 have ECMO before / within 24 h of the first ICU IMV hour; 931 / 981 ECMO ids match. Attending coverage 99.9% of IMV hours.
+- [ ] Hospital 5: a tracheostomy record in 37.9% of cohort stays (others 10-23%); check whether its flag marks a tracheostomy (trach timing by hospital in the raw profile).
+- [ ] Next wrangler run: split the last exclusion step (age / hospital / attending) in `cohort_flow_counts.csv`.
 
 ## First site run (needs the real data)
 

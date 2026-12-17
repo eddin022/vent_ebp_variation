@@ -4,6 +4,10 @@ Status 11/11: the redesign questions (plan `plans/261110_plan.md`, questions `pl
 
 **Where the numbers are:** `output_to_box/for_nick/` (manifest `FOR_NICK.txt` lists each file and the question it answers; the attending table there has real IDs, for Nick only).
 
+## 12/17: Nick's email on the 261215 page (plan `plans/261217.md`, gitignored)
+
+Settled: the full paper; Figure 1 cohort flow, Figure 2 MOR | ICC without the NNT, Figure 3 rates by year; the prone initial forest plot to Figure S1 A; one four-panel figure per primary model; sensitivity and hour-48 models in Table S1 only; race back pocket (in each model's OR table); dropped from the supplement but kept as files: the hour-48 MOR figure, the one-practice rates figures, the by-mortality tables, SUP by hospital and year, the per-practice flow counts; the methods blanks (his wording). Nick asked two things back, on Casey's list (`casey_to_do.md`): the IRB waiver wording against the approval letter, and whether the code repository will be public by submission.
+
 ## Nothing open after Casey's 12/01 comments on the 261130 page (plan `plans/261214.md`, gitignored)
 
 Settled 12/01 (Casey): the SUP hour-48 credit window stays 48 h; the 42 Time 0 rows with no shift row are kept (moved to the next shift row); SUP framing as on the page; race table to the supplement; main-text figures = Figure 1 (MOR | ICC as in the ATS abstract, with a results table), Figure 2 (rates by year), Figure 3 (Prone: Initial fixed effects). Still being looked into: the SUP daily 2011-2021 fixed-effect intervals (pooling diagnostics in the next run).

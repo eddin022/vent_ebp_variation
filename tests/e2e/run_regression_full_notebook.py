@@ -27,6 +27,7 @@ file.copy("{fp(os.path.join(REPO, 'ebp_model_diagnostics.R'))}", file.path(tempd
 file.copy("{fp(os.path.join(REPO, 'pool_variance_ci.R'))}", file.path(tempdir(), "pool_variance_ci.R"))           # sourced by summarize_model (the profile intervals)
 setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
 file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'cohort_flow_counts.csv'))}", output_box_path)   # the wrangler's flow counts (the cohort flow figure)
+file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'table1_cohort.html'))}", output_box_path)   # the wrangler's Table 1 (copied into manuscript_output/main)
 dir.create(file.path(output_box_path, "ebp_diagnostics")); file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'ebp_diagnostics', '17_check_counts.csv'))}", file.path(output_box_path, "ebp_diagnostics"))   # the wrangler's check counts (the cross-checks)
 config <- list(data = list(file = "{fp(PARQUET)}"), parallel = list(omp_num_threads = 1, mkl_num_threads = 1, openblas_num_threads = 1, veclib_maximum_threads = 1, numexpr_num_threads = 1))
 Ops.stubplot <- function(e1, e2) e1                      # stand-in for patchwork's plot arithmetic
@@ -84,8 +85,8 @@ stopifnot(all(c("SUP daily: 2011-2021", "SUP daily: 2022-2025") %in% fv$model_na
           file.exists(file.path(output_box_path, "sup_daily_by_hospital_year.csv")), file.exists(file.path(output_box_path, "sup_daily_early_model.html")))
 if (sens_on("sup_pooled_levels")) stopifnot(file.exists(file.path(output_box_path, "for_nick", "sup_pooled_levels_merged.csv")),
                                             sum(grepl("sensitivity: sparse race", res$model)) == 2)
-# plan 261214: Figure 1 carries the table columns; Figure 3; the SUP pooling diagnostics and the no-ICU-type sensitivity
-stopifnot(all(c("icc_lo", "icc_hi", "adherence", "nnt", "rows") %in% names(fv)), file.exists(file.path(output_box_path, "figure3_prone_initial_fixed_effects.png")),
+# plan 261214: Figure 2 (was Figure 1) values carry the table columns and the NNT; the SUP pooling diagnostics and the no-ICU-type sensitivity
+stopifnot(all(c("icc_lo", "icc_hi", "adherence", "nnt", "rows") %in% names(fv)),
           file.exists(file.path(output_box_path, "ebp_diagnostics", "15_sup_daily_fe_by_imputation.csv")),
           file.exists(file.path(output_box_path, "ebp_diagnostics", "16_sup_daily_level_counts.csv")))
 .lc <- read.csv(file.path(output_box_path, "ebp_diagnostics", "16_sup_daily_level_counts.csv"))
@@ -100,13 +101,33 @@ if (any(.xc$status == "FAIL")) {{ print(.xc[.xc$status == "FAIL", ]); stop("cros
 stopifnot(sum(.xc$status == "PASS") >= 50, file.exists(file.path(output_box_path, "ebp_diagnostics", "19_covariate_units.csv")),
           file.exists(file.path(output_box_path, "ebp_diagnostics", "20_forest_plot_axes.csv")))
 cat(sprintf("cross-checks: %d PASS, %d NOT_CHECKABLE, 0 FAIL\n", sum(.xc$status == "PASS"), sum(.xc$status == "NOT_CHECKABLE")))
-cat("12/14 outputs ok: Figure 1 table columns, Figure 3, SUP pooling diagnostics, cohort flow figure, cross-checks\n")
+cat("12/14 outputs ok: Figure 2 table columns, SUP pooling diagnostics, cohort flow figure, cross-checks\n")
+# plan 261217 (Nick 12/17): manuscript_output/main and supplement, numbered, every figure in PNG, PDF and TIFF; Table S1 covers every summarized model
+.ms <- file.path(output_box_path, "manuscript_output")
+.mf <- c(file.path("main", c("Table1_cohort.html", paste0(rep(c("Figure1_flow", "Figure2_attending_variation", "Figure3_rates_by_year"), each = 3), c(".png", ".pdf", ".tiff")))),
+         file.path("supplement", c(paste0(rep(sprintf("FigureS%d_%s", 1:8, c("prone_initial", "prone_subsequent", "prone_all", "sbt", "sup_daily_2011_2021", "sup_daily_2022_2025",
+                                                                              "hyperglycemia", "hypoglycemia")), each = 3), c(".png", ".pdf", ".tiff")),
+                                   "TableS1_attending_variation_all_models.csv", "TableS1_attending_variation_all_models.html",
+                                   sprintf("TableS%d_%s_fixed_effects.csv", 2:9, c("prone_initial", "prone_subsequent", "prone_all", "sbt", "sup_daily_2011_2021", "sup_daily_2022_2025",
+                                                                                  "hyperglycemia", "hypoglycemia")))), "MANIFEST.txt")
+.miss <- .mf[!file.exists(file.path(.ms, .mf))]
+if (length(.miss)) stop("manuscript_output is missing: ", paste(.miss, collapse = ", "))
+.s1 <- read.csv(file.path(.ms, "supplement", "TableS1_attending_variation_all_models.csv"), stringsAsFactors = FALSE)
+stopifnot(nrow(.s1) == length(unique(vapply(model_summaries, function(s) s$model_name, ""))), sum(.s1$analysis == "Primary") == 8, "nnt" %in% names(.s1),
+          !any(grepl("^[1-9]$", c(.s1$rows, .s1$stays, .s1$attendings))), !file.exists(file.path(output_box_path, "figure3_prone_initial_fixed_effects.png")))
+stopifnot(nrow(read.csv(file.path(.ms, "supplement", "TableS3_prone_subsequent_fixed_effects.csv"))) > 5)
+for (.t in list.files(file.path(.ms, "supplement"), pattern = "^TableS[2-9]_.*_fixed_effects[.]csv$", full.names = TRUE))   # race lives in these tables (Nick 12/17)
+  if (!(any(grepl("^Race: White$", read.csv(.t)$Term)) && sum(grepl("^Race: ", read.csv(.t)$Term)) >= 2)) stop("no race rows in ", basename(.t))
+stopifnot(length(list.files(file.path(.ms, "supplement"), pattern = "^TableS[2-9]_.*_fixed_effects[.]csv$")) == 8,
+          !any(grepl("supplement[.]png|race_odds|by_mortality|by_hospital_year|flowchart_counts|rates_by_year_(prone|spont|stress|hyper|hypo)", list.files(.ms, recursive = TRUE))))
+cat(readLines(file.path(.ms, "supplement", "TableS1_attending_variation_all_models.csv"), n = 1), "\n")
+cat("12/17 outputs ok: manuscript_output (main, supplement, MANIFEST), Table S1, Figures S1-S8, Tables S2-S9\n")
 cat("11/25 outputs ok: SUP daily primary, supplement figure, daily by-hospital table\n")
 rv <- read.csv(file.path(output_box_path, "rates_by_year_values.csv"))
 stopifnot(all(rv$adjusted >= 0 & rv$adjusted <= 1, na.rm = TRUE), !any(grepl("^[1-9]$", as.character(rv$rows))), !any(grepl("^[1-9]$", as.character(rv$credited))))
 cat("11/24 outputs ok: race table, rates by year, eight rows on the MOR figure\n")
 file.copy(file.path(output_box_path, "summary_figure_attending_variation.png"), "{fp(os.path.join(HERE, '_work', 'summary_figure_sim.png'))}", overwrite = TRUE)
-for (.f in c("summary_figure_attending_variation_supplement.png", "rates_by_year_all.png", "figure3_prone_initial_fixed_effects.png", "figure_cohort_flow.png", "ebp_diagnostics/18_cross_checks.csv", "ebp_diagnostics/19_covariate_units.csv", "ebp_diagnostics/20_forest_plot_axes.csv", "ebp_diagnostics/15_sup_daily_fe_by_imputation.csv", "ebp_diagnostics/16_sup_daily_level_counts.csv", "for_nick/sup_pooled_levels_merged.csv", "sup_daily_late_model.html", "sup_late_model.html"))
+for (.f in c("summary_figure_attending_variation_supplement.png", "rates_by_year_all.png", "manuscript_output/supplement/FigureS1_prone_initial.png", "manuscript_output/supplement/FigureS5_sup_daily_2011_2021.png", "manuscript_output/main/Figure2_attending_variation.png", "manuscript_output/supplement/TableS1_attending_variation_all_models.html", "manuscript_output/MANIFEST.txt", "figure_cohort_flow.png", "ebp_diagnostics/18_cross_checks.csv", "ebp_diagnostics/19_covariate_units.csv", "ebp_diagnostics/20_forest_plot_axes.csv", "ebp_diagnostics/15_sup_daily_fe_by_imputation.csv", "ebp_diagnostics/16_sup_daily_level_counts.csv", "for_nick/sup_pooled_levels_merged.csv", "sup_daily_late_model.html", "sup_late_model.html"))
   if (file.exists(file.path(output_box_path, .f))) file.copy(file.path(output_box_path, .f), file.path("{fp(os.path.join(HERE, '_work'))}", paste0("sim_", basename(.f))), overwrite = TRUE)
 truth <- jsonlite::fromJSON("{fp(TRUTH)}")
 recovery <- function(re, eff, label, expect_sign) {{

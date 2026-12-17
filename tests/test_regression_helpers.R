@@ -320,7 +320,7 @@ check(grepl('sens_on("sbt_nonps4")', src_all, fixed = TRUE) && grepl("sbt_screen
 check(grepl('impute_sample(prone_a1_pre, prone_vars_for_impute, "prone_credit"', src_all, fixed = TRUE) && grepl('provider_col = "prone_provider_a1"', src_all, fixed = TRUE),
       "the criteria-met-owner sample is imputed on its own and owned by prone_provider_a1")
 check(grepl('.prone_state_variant("t48")', src_all, fixed = TRUE) && grepl('.prone_state_variant("lowfio2")', src_all, fixed = TRUE), "the state variants use their own covariates and imputation")
-check(grepl("race_odds_ratios_all_models.csv", src_all, fixed = TRUE) && grepl("rates_by_year_all.png", src_all, fixed = TRUE), "the race table and the rates-by-year figures are written")
+check(grepl("race_odds_ratios_all_models.csv", src_all, fixed = TRUE) && grepl('file.path(output_box_path, "rates_by_year_all")', src_all, fixed = TRUE), "the race table and the rates-by-year figures are written")
 fig_cell <- cell_with("summary_figure_labels <- list(")
 fig_lab <- new.env(); fig_lab$prone_initial_re <- fig_lab$prone_subsequent_re <- fig_lab$prone_all_re <- fig_lab$sbt_re <- fig_lab$sup_daily_early_re <- fig_lab$sup_daily_late_re <- 1
 fig_lab$hypo_re <- fig_lab$hyper_re <- 1
@@ -481,7 +481,8 @@ check(nrow(fbi) == 4 && identical(names(fbi), c("model", "fit", "term", "log_or"
 check(grepl('sens_on("sup_no_icu_type")', src_all, fixed = TRUE) && grepl('setdiff(explanatory_vars, "icu_type")', src_all, fixed = TRUE) &&
       grepl("15_sup_daily_fe_by_imputation.csv", src_all, fixed = TRUE) && grepl("16_sup_daily_level_counts.csv", src_all, fixed = TRUE),
       "the no-ICU-type sensitivity drops only the ICU term; the two SUP daily diagnostics are written")
-check(grepl("figure3_prone_initial_fixed_effects.png", src_all, fixed = TRUE), "Figure 3 (Prone: Initial fixed effects) is saved as PNG")
+check(!grepl("figure3_prone_initial_fixed_effects", src_all, fixed = TRUE) && grepl('stem <- sprintf("FigureS%d_%s", fig_no, sm$stem)', src_all, fixed = TRUE),
+      "plan 261217: the Prone: Initial forest plot is no longer Figure 3; it is panel A of Figure S1 (one four-panel figure per primary model)")
 check(grepl('"SUP daily: 2011-2021"          = "Stress ulcer prophylaxis (daily), 2011-2021"', src_all, fixed = TRUE) && !grepl('<- "Main model"', src_all, fixed = TRUE),
       "the daily SUP rows say daily in the figures; the rates legend has plain names")
 
@@ -497,9 +498,34 @@ m_lin <- fp_msgs(main_breaks = c(0, 2.5, 5), main_limits = c(0, 5), year_breaks 
 check(any(grepl("drawn at the axis edge: .*pH Min.*SARS-CoV-2.*Hospital 4", m_lin)), "on a fixed linear axis the values beyond it are drawn at the edge and named, not dropped")
 m_log <- fp_msgs(log_x = TRUE)
 check(!any(grepl("axis edge", m_log)) && any(grepl("Plot saved", m_log)), "on the log axis fitted to the data (Figure 3) nothing is cut and there is no ggplot warning")
-check(grepl("log_x          = TRUE", src_all, fixed = TRUE), "Figure 3 uses the log axis")
+check(grepl("log_x = TRUE, save = FALSE", src_all, fixed = TRUE), "the supplement forest panels (Figure S1-S8 A) use the log axis")
 check(length(fpe$forest_axis_log) == 2 && fpe$forest_axis_log[[1]]$terms_at_edge[1] != "" && all(fpe$forest_axis_log[[2]]$terms_at_edge == "") &&
       fpe$forest_axis_log[[2]]$axis[1] == "log10, fitted to the data", "every forest plot records its axis and the terms at its edge (20_forest_plot_axes.csv)")
+
+# Plan 261217 (Nick 12/17): save_figure writes PNG, PDF and TIFF; create_forest_plot(save = FALSE) writes nothing and hands its parts to the four-panel figure
+.sf_stem <- file.path(tempdir(), "sf_test", "FigureX")
+.sf <- fpe$save_figure(ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_point(), .sf_stem, width = 3, height = 2)
+check(all(file.exists(.sf)) && identical(tools::file_ext(.sf), c("png", "pdf", "tiff")) && all(file.size(.sf) > 0), "save_figure writes PNG, PDF and TIFF")
+.nf <- tempfile(fileext = ".tiff")
+.fp <- suppressMessages(fpe$create_forest_plot(fe_toy, filename = .nf, log_x = TRUE, save = FALSE))
+.parts <- attr(.fp, "forest_parts")
+check(!file.exists(.nf) && inherits(.parts$main, "ggplot") && inherits(.parts$years, "ggplot"), "create_forest_plot(save = FALSE) saves nothing and returns its two panels")
+.four <- patchwork::wrap_elements(full = .parts$main + .parts$years) / (.parts$main | .parts$main | .parts$years) + patchwork::plot_annotation(tag_levels = "A")
+.ff <- fpe$save_figure(.four, file.path(tempdir(), "sf_test", "four"), width = 10, height = 8)
+check(all(file.exists(.ff)), "the forest pair wrapped as one panel composes with three more panels (Figure S layout) and saves")
+.fig2 <- cell_with("create_summary_figure <- function")
+check(grepl('tab_cols <- c("MOR (95% CI)", "ICC (95% CI)", "Adherence", "Rows")', .fig2, fixed = TRUE) && grepl("adherence = s$baseline_prob, nnt = s$nnt", .fig2, fixed = TRUE),
+      "Figure 2: no NNT column in the table panel, the NNT still in the values (Table S1)")
+.rates <- cell_with("rates_plot <- function")
+check(grepl("practice_order <- unique(vapply(names(summary_figure_labels)", .rates, fixed = TRUE) && grepl('axes = "all_x"', .rates, fixed = TRUE) &&
+      grepl('linetype = "Model", shape = "Model"', .rates, fixed = TRUE) && grepl("guide_legend(nrow = 1)", .rates, fixed = TRUE),
+      "Figure 3: panels in the Figure 2 order, every panel with its year axis, one merged legend on one line")
+.ms <- cell_with("manuscript_dir <- file.path(output_box_path")
+check(grepl("identical(names(supplement_models), names(summary_figure_labels))", .ms, fixed = TRUE) && grepl('"Figure1_flow.", ext', .ms, fixed = TRUE) &&
+      grepl('"Figure2_attending_variation.", ext', .ms, fixed = TRUE) && grepl('"Figure3_rates_by_year.", ext', .ms, fixed = TRUE) &&
+      !grepl("summary_figure_attending_variation_supplement", .ms, fixed = TRUE) && !grepl("race_odds_ratios", .ms, fixed = TRUE) && !grepl("by_mortality", .ms, fixed = TRUE),
+      "manuscript_output: the numbered main figures, the supplement figures in the Figure 2 order; the dropped items are not copied")
+check(sum(gregexpr("reference_rows_by_model[[model_name]] <-", src_all, fixed = TRUE)[[1]] > 0) == 11, "every model's fixed-effects cell records its reference rows")
 
 # Plan 261214 (Casey 12/14): pH is per 0.1 unit in every model (the notebook's own scaling cell on toy data); the reference hospital is shown in every model's
 # OR table and forest plot; the cohort flow figure reads the wrangler's counts and stops when they are missing.
