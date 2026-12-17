@@ -4,7 +4,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import pandas as pd
-import prone_audit as pa
+from ebp import prone_audit as pa
 
 H = 'hospitalizations_joined_id'
 D0 = pd.Timestamp('2020-03-02 00:00')

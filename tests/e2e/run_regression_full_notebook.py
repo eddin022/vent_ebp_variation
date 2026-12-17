@@ -23,8 +23,8 @@ LIBS = ['jsonlite', 'lme4', 'mice', 'arrow', 'gt', 'dplyr', 'gtsummary', 'arm', 
         'patchwork', 'rlang', 'forcats', 'performance', 'mitml', 'tidyr', 'tibble', 'scales', 'stringr']
 R = [f'''options(warn = 1)
 for (p in c({', '.join(json.dumps(x) for x in LIBS)})) if (requireNamespace(p, quietly = TRUE)) suppressPackageStartupMessages(library(p, character.only = TRUE))
-file.copy("{fp(os.path.join(REPO, 'ebp_model_diagnostics.R'))}", file.path(tempdir(), "ebp_model_diagnostics.R"))   # the notebook sources it from its working directory
-file.copy("{fp(os.path.join(REPO, 'pool_variance_ci.R'))}", file.path(tempdir(), "pool_variance_ci.R"))           # sourced by summarize_model (the profile intervals)
+dir.create(file.path(tempdir(), "R"), showWarnings = FALSE); file.copy("{fp(os.path.join(REPO, 'R', 'ebp_model_diagnostics.R'))}", file.path(tempdir(), "R", "ebp_model_diagnostics.R"), overwrite = TRUE)   # the notebook sources it from its working directory
+file.copy("{fp(os.path.join(REPO, 'R', 'pool_variance_ci.R'))}", file.path(tempdir(), "R", "pool_variance_ci.R"), overwrite = TRUE)           # sourced by summarize_model (the profile intervals)
 setwd(file.path(tempdir())); output_box_path <- "output_to_box"; dir.create(output_box_path); dir.create("intermediate_outputs")
 file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'cohort_flow_counts.csv'))}", output_box_path)   # the wrangler's flow counts (the cohort flow figure)
 file.copy("{fp(os.path.join(os.path.dirname(os.path.dirname(PARQUET)), 'output_to_box', 'table1_cohort.html'))}", output_box_path)   # the wrangler's Table 1 (copied into manuscript_output/main)

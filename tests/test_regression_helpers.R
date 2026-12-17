@@ -241,7 +241,7 @@ for (mn in c("Prone: Initial", "Prone: Subsequent", "Prone: All", "SBT Model", "
 
 # ---- MOR and ICC formulas (hand values) ----------------------------------------------------------------------------------------------------------------------------------------
 src <- paste(vapply(cells, function(c) if (c$type == "code") c$src else "", ""), collapse = "\n")
-check(grepl("sd_to_mor(sd_pooled)", src, fixed = TRUE) && grepl("0.6745 * sqrt(2)", paste(readLines(file.path(root, "pool_variance_ci.R")), collapse = "\n"), fixed = TRUE), "MOR = exp(0.6745 * sqrt(2) * SD) is what the notebook computes (from the pooled SD)")
+check(grepl("sd_to_mor(sd_pooled)", src, fixed = TRUE) && grepl("0.6745 * sqrt(2)", paste(readLines(file.path(root, "R", "pool_variance_ci.R")), collapse = "\n"), fixed = TRUE), "MOR = exp(0.6745 * sqrt(2) * SD) is what the notebook computes (from the pooled SD)")
 mor <- function(v) exp(sqrt(2 * v) * 0.6745); icc <- function(v) v / (v + pi^2 / 3)
 check(mor(0) == 1 && abs(mor(1) - 2.5957) < 1e-3 && icc(0) == 0 && abs(icc(1) - 0.2330) < 1e-3, "hand values: MOR(0) = 1, MOR(1) = 2.5957, ICC(1) = 0.2330")
 

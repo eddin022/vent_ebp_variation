@@ -5,8 +5,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import duckdb
 import numpy as np
 import pandas as pd
-import shift_logic as sl
-import shift_models as sm
+from ebp import shift_logic as sl
+from ebp import shift_models as sm
 
 H = 'hospitalizations_joined_id'
 

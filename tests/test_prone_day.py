@@ -3,7 +3,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import pandas as pd
-import prone_day as pdy
+from ebp import prone_day as pdy
 
 H = 'hospitalizations_joined_id'
 D0 = pd.Timestamp('2020-03-02')           # a Monday; "intubation" is D0 00:00 unless stated

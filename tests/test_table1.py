@@ -3,7 +3,7 @@ output_to_box/ uses. Run: python tests/test_table1.py (or pytest tests/)."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import pandas as pd
-import table1 as t1
+from ebp import table1 as t1
 
 
 def _df():

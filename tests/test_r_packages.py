@@ -12,7 +12,7 @@ COMES_WITH = {'dplyr': 'tidyverse', 'forcats': 'tidyverse', 'ggplot2': 'tidyvers
 
 def _used():
     src = ''.join(''.join(c['source']) for c in json.load(open(os.path.join(ROOT, 'vent_ebp_regressions.ipynb')))['cells'] if c['cell_type'] == 'code')
-    for f in ['pool_variance_ci.R', 'interval_benchmark.R', 'ebp_model_diagnostics.R', 'laps2_date.R', 'laps2_wrangler.R', 'ards_classifier.R',
+    for f in ['R/pool_variance_ci.R', 'R/interval_benchmark.R', 'R/ebp_model_diagnostics.R', 'laps2_date.R', 'laps2_wrangler.R', 'ards_classifier.R',
               'tests/test_regression_helpers.R', 'tests/test_pool_variance_ci.R']:
         if os.path.exists(os.path.join(ROOT, f)):
             src += open(os.path.join(ROOT, f), encoding='utf-8').read()

@@ -20,7 +20,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from shift_logic import HOSP, shift_start, shift_date
+from ebp.shift_logic import HOSP, shift_start, shift_date
 
 HOUR = pd.Timedelta(hours=1)
 

@@ -303,7 +303,7 @@ def main():
                 sys.exit(f"The wrangler finished but {data_file} (config data.file) was not written: the regression notebook would fail on it.")
     if 'regressions' in steps:
         # the regression notebook writes files into output_to_box/for_nick/ after the wrangler wrote FOR_NICK.txt: rebuild it so they are listed (11/20 review)
-        import nick_outputs
+        from ebp import nick_outputs
         print(f'Manifest rebuilt: {nick_outputs.write_manifest(os.path.join(ROOT, "output_to_box"))}')
     print('Pipeline finished: ' + ', '.join(f'{k} {fmt(v)}' for k, v in timings.items()) + f' (total {fmt(time.time() - t0)})')
     print('Review output_to_box/ (including ebp_diagnostics/) before sending anything outside the site.')

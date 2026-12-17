@@ -5,8 +5,8 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import pandas as pd
-import prone_shift as ps
-import shift_logic as sl
+from ebp import prone_shift as ps
+from ebp import shift_logic as sl
 
 H = 'hospitalizations_joined_id'
 D0 = pd.Timestamp('2020-03-02 00:00')       # intubation; D0 + 3 d = 2020-03-05 00:00 ends a 72 h Time 0 window; Time 1 = 2020-03-05 07:00
@@ -418,7 +418,7 @@ def test_time0_row_date_uses_the_criteria_met_gas_shift_even_when_credited_to_an
 
 # ------------------------------------------------------------------ Q8: covariates of a shift row (no gas in the shift) and Q26: valid attendings only
 def test_shift_row_covariates_are_the_latest_value_at_or_before_the_anchor_within_24_h_and_never_a_later_one():
-    import prone_day as pdy
+    from ebp import prone_day as pdy
     anchor = pd.Timestamp('2020-03-05 07:00')
     rows = pd.DataFrame([dict(hospitalizations_joined_id='A', first_gas_dttm=anchor, fio2_first=.5, hospital_id_first='h1')]).astype({'first_gas_dttm': 'datetime64[ns]'})
     ph = pd.DataFrame([dict(hospitalizations_joined_id='A', lab_dttm=t_, value=v) for t_, v in

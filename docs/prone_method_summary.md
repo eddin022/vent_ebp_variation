@@ -1,6 +1,6 @@
 # Prone positioning provider variation: methods summary
 
-Summary of what the code does (`vent_ebp_wrangler.ipynb` "Prone positioning on shifts", `prone_day.py`, `prone_shift.py`, `vent_ebp_regressions.ipynb` "Prone: Initial", "Prone: Subsequent" and "Prone: All"). Adapted from Barker et al., CHEST Crit Care 2025;3(3):100158 (benchmark and differences: `proning_methods.md`). Keep this file in sync with the code. First real-data runs 11/19 and 11/25 (`output_to_box/261119/`, `261125/`).
+Summary of what the code does (`vent_ebp_wrangler.ipynb` "Prone positioning on shifts", `ebp/prone_day.py`, `ebp/prone_shift.py`, `vent_ebp_regressions.ipynb` "Prone: Initial", "Prone: Subsequent" and "Prone: All"). Adapted from Barker et al., CHEST Crit Care 2025;3(3):100158 (benchmark and differences: `proning_methods.md`). Keep this file in sync with the code. First real-data runs 11/19 and 11/25 (`output_to_box/261119/`, `261125/`).
 
 ## Study design and data
 

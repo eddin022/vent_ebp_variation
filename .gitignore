@@ -26,16 +26,19 @@ output/
 output_no_share/
 output_to_box/
 intermediate_outputs/
+
+# Working notes (to-do lists, questions for Nick, task log, methods draft, plans, meetings): local only
+no_push/
 meetings/
 plans/
 
 # Lead-site-only pooled analysis — not shared with partner sites
 pooled_results.ipynb
 
-# Mappings
-!DXCCSR_map.csv
-!DXCCSR_naming_convention.csv
-!nucc_taxonomy_250.csv
+# Mappings (reference data, no patient data)
+!reference_data/DXCCSR_map.csv
+!reference_data/DXCCSR_naming_convention.csv
+!archive/nucc_taxonomy_250.csv
 
 # Python
 .venv/
@@ -59,6 +62,8 @@ renv/staging/
 
 # System
 .DS_Store
+Rplots.pdf
+.pytest_cache/
 Thumbs.db
 .claude/
 

@@ -4,7 +4,7 @@ Covers Q14, Q18, Q20, Q21 (documentation-only decisions: the limitation text is 
 import inspect, json, os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, ROOT)
-import prone_day as pdy, prone_shift as pse, shift_models as sm
+from ebp import prone_day as pdy, prone_shift as pse, shift_models as sm
 
 def cells(nb):
     return [''.join(c['source']) for c in json.load(open(os.path.join(ROOT, nb)))['cells'] if c['cell_type'] == 'code']
@@ -46,7 +46,7 @@ def test_regression_constants_exist_with_the_documented_defaults():
 
 def test_the_attending_minimum_is_the_same_everywhere():
     # the 261119 run: Nick 11/13 dropped the 10-row rule in the models, but the prone Table 1 and the diagnostics funnel still used 10
-    import ebp_diagnostics
+    from ebp import ebp_diagnostics
     model = const('vent_ebp_regressions.ipynb', 'MIN_PROVIDER_OPPORTUNITY_DAYS').split()[0]
     assert const('vent_ebp_wrangler.ipynb', 'PRONE_MIN_PROVIDER_DAYS').split()[0] == model, 'wrangler PRONE_MIN_PROVIDER_DAYS (prone Table 1) != the model minimum'
     assert str(ebp_diagnostics.MIN_PROVIDER_DAYS) == model, 'ebp_diagnostics.MIN_PROVIDER_DAYS (funnel) != the model minimum'
@@ -71,9 +71,9 @@ def test_python_function_defaults_match_the_docs():
     assert sig(sm.sup_rows)['runway_hours'] == 48
     assert d['screen_min_non_ps_hours'] == 1 and s['state_timeout_hours'] is None                       # 11/13: the non-PS rule is on; the timeout is a sensitivity only
     assert sig(sm.given_doses)['require_dose'] is True and sig(sm.transfer_flag)['within_hours'] == 2 and sig(sm.transfer_flag)['transfer_types'] == ('osh', 'facility')
-    import shift_logic as sl
+    from ebp import shift_logic as sl
     assert sl.FIO2_MAX_FRACTION == 1.0
-    import ebp_diagnostics
+    from ebp import ebp_diagnostics
     assert ebp_diagnostics.SUP_ERA_SPLIT_YEAR == int(const('vent_ebp_regressions.ipynb', 'SUP_ERA_SPLIT_YEAR').split()[0]), 'the diagnostics SUP eras != the regression eras'
     assert int(const('vent_ebp_wrangler.ipynb', 'SBT_SENS_MIN_NON_PS_HOURS').split()[0]) == int(const('vent_ebp_regressions.ipynb', 'SBT_SENS_MIN_NON_PS_HOURS').split()[0])
 
@@ -83,15 +83,15 @@ def test_tracked_docs_do_not_state_retired_rules_as_current():
               "Wald intervals for MOR",
               # retired 11/24 (Nick): Time 0 became the primary prone model; the per-hospital SUP fits and the "from 2022" sensitivity are gone
               "Prone, Time 0 only", "Time 0 only model", "fits for hospitals with >= 20 attendings", "SUP_HOSPITAL_MIN_EACH_OUTCOME"]
-    for f in ['proning_methods.md', 'prone_method_summary.md', 'README.md', 'ask_nick.md', 'CLAUDE.md']:
-        if f == 'CLAUDE.md' and not os.path.exists(os.path.join(ROOT, f)):
+    for f in ['docs/proning_methods.md', 'docs/prone_method_summary.md', 'README.md', 'no_push/ask_nick.md', 'CLAUDE.md']:
+        if f in ('CLAUDE.md', 'no_push/ask_nick.md') and not os.path.exists(os.path.join(ROOT, f)):
             continue                                                            # gitignored: only on the development machine, not at the site
         txt = open(os.path.join(ROOT, f), encoding='utf-8').read()
         for b in banned:
             assert b not in txt, f'{f} still says {b!r}'
 
 def test_the_docs_state_the_limitations_that_were_decided_not_to_fix():
-    txt = open(os.path.join(ROOT, 'proning_methods.md'), encoding='utf-8').read() + open(os.path.join(ROOT, 'prone_method_summary.md'), encoding='utf-8').read()
+    txt = open(os.path.join(ROOT, 'docs', 'proning_methods.md'), encoding='utf-8').read() + open(os.path.join(ROOT, 'docs', 'prone_method_summary.md'), encoding='utf-8').read()
     for needle in ['LAPS2', 'code status', 'ARDS classifier', 'Barker', '24 h ventilation minimum', 'criteria-met']:
         assert needle in txt or needle.replace('24 h ventilation', '24-hour ventilation') in txt, needle      # Q14 (not re-timed), Q18, Q20, Q21, N10
 

@@ -8,7 +8,7 @@ REDESIGN 11/10-11/11 (plans/261110_plan.md): the model is now Time 0 (one row pe
 day-level functions further down (qualifying_days, entry_gate with the 12-24 h / 12-48 h windows) are the 11/04 rules, kept only so the rule
 ladder (S0) and the legacy designs can be run for comparison.
 
-Day-level design of 11/04 (see plans/261029_plan.md and proning_methods.md):
+Day-level design of 11/04 (see plans/261029_plan.md and docs/proning_methods.md):
   * A patient-day is a prone OPPORTUNITY when an arterial blood gas drawn in the daytime window
     (default 07:00 to before 17:00) meets the oxygenation criteria (PF <= 150, FiO2 >= 0.6, PEEP >= 5, with FiO2/PEEP
     taken from the hourly vent row of the draw hour) while the patient is SUPINE at the draw (latest earlier

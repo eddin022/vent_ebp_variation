@@ -19,7 +19,7 @@ Two kinds of row, one per credit decision:
 import numpy as np
 import pandas as pd
 
-from shift_logic import HOSP, shift_start, shift_date, next_shift_start
+from ebp.shift_logic import HOSP, shift_start, shift_date, next_shift_start
 
 HOUR = pd.Timedelta(hours=1)
 FAR_PAST = pd.Timestamp('1900-01-01')

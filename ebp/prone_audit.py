@@ -6,7 +6,7 @@ helper (ebp_diagnostics._render_counts) before they reach output_to_box/.
 import numpy as np
 import pandas as pd
 
-import prone_day as pdy
+from ebp import prone_day as pdy
 
 HOSP = pdy.HOSP
 

@@ -5,9 +5,9 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import pandas as pd
-import prone_day as pdy
-import prone_shift as pse
-import shift_logic as sl
+from ebp import prone_day as pdy
+from ebp import prone_shift as pse
+from ebp import shift_logic as sl
 
 H = 'hospitalizations_joined_id'
 BASE = pd.Timestamp('2020-03-02 00:00')

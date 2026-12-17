@@ -7,7 +7,7 @@ import json, os, re, sys, tempfile
 import pandas as pd
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, ROOT)
-import nick_outputs as no
+from ebp import nick_outputs as no
 OUT = os.path.join(ROOT, 'tests', 'e2e', '_work', 'wrangler_out', 'output_to_box', 'for_nick')
 
 def wrangler_source():
@@ -19,7 +19,7 @@ def test_every_recorded_step_has_a_meaning():
     sup = set(re.findall(r"sup_fc\['(\w+)'\]", src))
     assert len(prone) > 30 and len(sup) >= 9, (len(prone), len(sup))
     for k in prone:
-        assert no.meaning_for(k, no.PRONE_FLOW, no.PRONE_PREFIX) != 'NO MEANING WRITTEN: see proning_methods.md', f'prone step without a meaning: {k}'
+        assert no.meaning_for(k, no.PRONE_FLOW, no.PRONE_PREFIX) != 'NO MEANING WRITTEN: see docs/proning_methods.md', f'prone step without a meaning: {k}'
     for k in sup:
         assert k in no.SUP_FLOW, f'sup step without a meaning: {k}'
     m = re.search(r'sbt_fc = dict\((.*?)\n_rows', src, re.S)

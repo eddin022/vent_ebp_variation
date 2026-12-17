@@ -8,8 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import pandas as pd
-import prone_shift as pse
-import shift_logic as sl
+from ebp import prone_shift as pse
+from ebp import shift_logic as sl
 from test_invariants import pipeline, SEEDS, H
 
 HR = pd.Timedelta(hours=1)

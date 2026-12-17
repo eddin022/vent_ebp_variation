@@ -5,7 +5,7 @@ args <- commandArgs(trailingOnly = FALSE)
 here <- dirname(gsub("~+~", " ", sub("--file=", "", args[grep("--file=", args)]), fixed = TRUE))
 if (length(here) == 0 || here == ".") here <- file.path(getwd(), "tests")
 root <- normalizePath(file.path(here, ".."))
-source(file.path(root, "pool_variance_ci.R"))
+source(file.path(root, "R", "pool_variance_ci.R"))
 n_pass <- 0
 check <- function(cond, msg) { if (!isTRUE(cond)) stop("FAILED: ", msg, call. = FALSE); n_pass <<- n_pass + 1; invisible(TRUE) }
 near <- function(a, b, tol = 1e-8) isTRUE(all(abs(a - b) <= tol))
@@ -98,7 +98,7 @@ check(near(icc_logit_pooled(c(0.3, 0.3)), sd_to_icc(0.3)) && icc_logit_pooled(c(
 check(abs(icc_logit_pooled(c(0.32, 0.33, 0.325)) - sd_to_icc(mean(c(0.32, 0.33, 0.325)))) < 1e-4, "with close SDs the two ICC poolings agree to the 4th decimal")
 
 # ---- the supplement benchmark (interval_benchmark.R): lme4's profile in a child process that is killed on timeout -------------------------------------------------------------
-old_wd <- setwd(root); source(file.path(root, "interval_benchmark.R")); setwd(old_wd)
+old_wd <- setwd(root); source(file.path(root, "R", "interval_benchmark.R")); setwd(old_wd)
 bf <- tempfile(fileext = ".csv")
 bm <- NULL; old_wd <- setwd(root); invisible(capture.output(suppressMessages(bm <- run_interval_benchmark(list("toy" = fits), out_file = bf)))); setwd(old_wd)
 check(file.exists(bf) && nrow(bm) == 1 && bm$profile_ok && bm$max_abs_diff_sd < 0.005 && !("wald" %in% tolower(names(bm))),

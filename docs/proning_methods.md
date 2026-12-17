@@ -1,6 +1,6 @@
 # Proning: provider variation methods (Time 0 and shifts)
 
-Adapts Barker et al., *Role of attending practice variability in prone positioning initiation* (CHEST Crit Care 2025) to CLIF. Same question and model family (mixed-effects logistic, random intercept on attending, MOR, risk- and reliability-adjusted rates). Design of 11/10-11/11 (plan: `plans/261110_plan.md`, gitignored): two phases per patient, attributed to the shifted provider on **7 AM to 7 AM shifts**. Code: `prone_day.py` (gas level, Time 0 gate), `prone_shift.py` (episodes, Time 0 rows, shift rows), `prone_audit.py` (drop reasons, rule ladder), `shift_logic.py` (shift helpers); wrangler cells "Prone positioning on shifts" and the regression "Prone model" sections. Everything here is tested on hand-built cases (`tests/`); **nothing has been run on real data yet**.
+Adapts Barker et al., *Role of attending practice variability in prone positioning initiation* (CHEST Crit Care 2025) to CLIF. Same question and model family (mixed-effects logistic, random intercept on attending, MOR, risk- and reliability-adjusted rates). Design of 11/10-11/11 (plan: `plans/261110_plan.md`, gitignored): two phases per patient, attributed to the shifted provider on **7 AM to 7 AM shifts**. Code: `ebp/prone_day.py` (gas level, Time 0 gate), `ebp/prone_shift.py` (episodes, Time 0 rows, shift rows), `ebp/prone_audit.py` (drop reasons, rule ladder), `ebp/shift_logic.py` (shift helpers); wrangler cells "Prone positioning on shifts" and the regression "Prone model" sections. Everything here is tested on hand-built cases (`tests/`); **nothing has been run on real data yet**.
 
 ## 1. What stays the same as Barker, and what differs
 
@@ -35,7 +35,7 @@ Sensitivities (`run_sensitivities`, each behind its `SENS` switch, all behind th
 
 ## 5. Statistical considerations
 
-Attending SD pooled over m imputations (m = 5) by Rubin's rules; MOR = exp(0.6745 x sqrt(2) x SD) and ICC = SD^2 / (SD^2 + pi^2/3) from the pooled SD. 95% intervals: profile likelihood for the SD on every imputed fit (lme4 deviance with nAGQ = 0, cutoff 3.84), pooled by Rubin's rules on each side's half-width (decided with Nick 11/17; `pool_variance_ci.R`). Several shift rows per hospitalization are not independent (Prone: Subsequent and Prone: All); attending is the only random effect (hospitalization intercepts did not converge). Entry is conditioned on the outcome for the nonsustained path (proned within 24 h of the gas), as in Barker (review M10); the sustained-only refit shows how much that matters.
+Attending SD pooled over m imputations (m = 5) by Rubin's rules; MOR = exp(0.6745 x sqrt(2) x SD) and ICC = SD^2 / (SD^2 + pi^2/3) from the pooled SD. 95% intervals: profile likelihood for the SD on every imputed fit (lme4 deviance with nAGQ = 0, cutoff 3.84), pooled by Rubin's rules on each side's half-width (decided with Nick 11/17; `R/pool_variance_ci.R`). Several shift rows per hospitalization are not independent (Prone: Subsequent and Prone: All); attending is the only random effect (hospitalization intercepts did not converge). Entry is conditioned on the outcome for the nonsustained path (proned within 24 h of the gas), as in Barker (review M10); the sustained-only refit shows how much that matters.
 
 ## 6. Validation
 

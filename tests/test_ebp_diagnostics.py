@@ -3,7 +3,7 @@ Run: python tests/test_ebp_diagnostics.py (or pytest tests/)."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import pandas as pd
-import ebp_diagnostics as ebpd
+from ebp import ebp_diagnostics as ebpd
 
 
 def _df():

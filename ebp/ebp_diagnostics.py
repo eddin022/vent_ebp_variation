@@ -16,7 +16,7 @@ Privacy rules enforced here (see PRIVACY below):
 
 Typical use from vent_ebp_wrangler.ipynb:
 
-    import ebp_diagnostics as ebpd
+    from ebp import ebp_diagnostics as ebpd
     ebpd.snapshot(data, '01_before_exclusions')      # repeat after each exclusion step
     ...
     ebpd.write_all(data, f'{output_box_path}/ebp_diagnostics', con=con, constants=..., timezone=timezone)

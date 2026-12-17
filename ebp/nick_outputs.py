@@ -1,7 +1,7 @@
 """The files Casey sends to Nick: one folder (`output_to_box/for_nick/`), every count file self-describing, plus a generated manifest (`FOR_NICK.txt`).
 
 Why: after the first real run Nick needs the attrition counts (where hospitalizations / rows are lost, how often each rule fires, the before/after attending table) to decide
-the open questions in ask_nick.md. Each count table carries a `meaning` column (plain English, one row per step) so the CSV can be read without this repository, and
+the open questions on the methods (Casey's question list for Nick). Each count table carries a `meaning` column (plain English, one row per step) so the CSV can be read without this repository, and
 `FOR_NICK.txt` says which question each file answers, which notebook cell wrote it, and which file holds real attending IDs.
 
 Small-cell rule: every file here shows counts of 1 to 9 as '<10' (ebp_diagnostics._count) EXCEPT `base_rule_attending_before_after.csv`, which holds real attending IDs and exact counts
@@ -204,7 +204,7 @@ def meaning_for(step, table, prefixes=None):
     for p, text in (prefixes or {}).items():
         if str(step).startswith(p):
             return text + str(step)[len(p):]
-    return 'NO MEANING WRITTEN: see proning_methods.md'
+    return 'NO MEANING WRITTEN: see docs/proning_methods.md'
 
 
 def label_steps(df, table, step_col='step', prefixes=None):
@@ -253,7 +253,7 @@ FILES = [
     ('glucose_flowchart_counts.csv', 'wrangler, final "Files for Nick" cell',
      'Q28 (4 h on the ventilator per shift): how many shifts the minimum removes, and how many of those had a reading.', 'step / n / meaning.'),
     ('prone_attending_counts_by_min_rows.csv', 'regression notebook (R)',
-     'Open item 2 in ask_nick.md (the 10-row attending minimum): attendings left at 2, 3, 5, 10 and 25 rows for the pooled, Time 0-only and shift-only prone samples.',
+     'The 10-row attending minimum (dropped 11/13, kept for reference): attendings left at 2, 3, 5, 10 and 25 rows for the pooled, Time 0-only and shift-only prone samples.',
      'Counts of attendings by minimum; written only when the regression notebook has run.'),
     ('attending_counts_by_min_rows_other_models.csv', 'regression notebook (R)', 'The same table for the SBT, SUP and glucose models.', 'Written only when the regression notebook has run.'),
     ('sbt_race_counts.csv', 'wrangler, SUP cell (SBT model counts)',
@@ -277,14 +277,14 @@ def manifest_text(folder_path, run_label=None):
              '  * Nothing here has been checked against real data before this run: the first thing to look at is the "Printed checks" list at the end.', '',
              'FILES', '-----']
     for f, by, answers, how in FILES:
-        status = 'present' if f in present else ('not here: written by the regression notebook (run it, then rebuild this manifest: python nick_outputs.py <output_to_box path>)' if 'regression' in by else 'NOT WRITTEN: that section did not run')
+        status = 'present' if f in present else ('not here: written by the regression notebook (run it, then rebuild this manifest: python -m ebp.nick_outputs <output_to_box path>)' if 'regression' in by else 'NOT WRITTEN: that section did not run')
         lines += [f'{f}   [{status}]', f'    written by: {by}', f'    answers:    {answers}', f'    reading it: {how}', '']
     lines += ['PRINTED CHECKS (in the wrangler output, not files)',
-              '  * Is prov_npi_shifted 7 AM to 7 AM? (share of shifts with more than one provider; provider changes by hour of day) - ask_nick.md item 1',
-              '  * Code-status values behind SBT_COMFORT_CODE_STATUS - ask_nick.md item 5',
+              '  * Is prov_npi_shifted 7 AM to 7 AM? (share of shifts with more than one provider; provider changes by hour of day)',
+              '  * Code-status values behind SBT_COMFORT_CODE_STATUS (which ones count as comfort care)',
               '  * SUP not-given action values (SUP_NOT_GIVEN_ACTIONS)',
               '  * Which clifpy version built clif_hourly_resp_support.parquet (forward-fill waterfall)', '',
-              'Open questions and where each file feeds them: ask_nick.md. Rules: proning_methods.md.']
+              'Rules: docs/proning_methods.md in the code repository.']
     return '\n'.join(lines) + '\n'
 
 
@@ -299,5 +299,5 @@ if __name__ == '__main__':
     # Rebuild the manifest after the regression notebook has written its files (run_pipeline.py does this; 11/20 review: the manifest listed them as missing)
     import sys
     if len(sys.argv) != 2:
-        sys.exit('usage: python nick_outputs.py <output_to_box path>')
+        sys.exit('usage: python -m ebp.nick_outputs <output_to_box path>')
     print(write_manifest(sys.argv[1]))

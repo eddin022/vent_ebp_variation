@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIRED = (['D%d' % i for i in range(1, 12)] + ['D13'] + ['N%d' % i for i in range(1, 14)]
             + ['Q%d' % i for i in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 19, 22, 23, 24, 25, 26, 28, 29)]
             + ['M1', 'M2', 'M3', 'M4', 'M6', 'M7', 'm3', 'm7', 'm9'])
-DOC_ONLY = ['Q14', 'Q18', 'Q20', 'Q21']          # limitation / "keep ours" decisions: stated in proning_methods.md (test_docs_consistency.py)
+DOC_ONLY = ['Q14', 'Q18', 'Q20', 'Q21']          # limitation / "keep ours" decisions: stated in docs/proning_methods.md (test_docs_consistency.py)
 PROCESS = ['D12', 'N14', 'Q1', 'Q17', 'Q27', 'Q30', 'Q31', 'Q32']          # scope, answers, server checks
 
 def corpus():
@@ -43,7 +43,7 @@ def test_decisions_kept_unchanged_on_11_13_still_hold():
 
 def test_nonsustained_time0_rows_are_still_credited():
     import sys; sys.path.insert(0, ROOT)
-    import prone_shift as ps, pandas as pd
+    from ebp import prone_shift as ps; import pandas as pd
     H = 'hospitalizations_joined_id'
     gate = pd.DataFrame([dict(hospitalizations_joined_id='a', prone_cohort_entry=True, criteria_met_dttm=pd.Timestamp('2020-03-02 10:00'), time0_window_end=pd.Timestamp('2020-03-05 00:00'),
                               entry_path='nonsustained', criteria_met_hours=10.0, first_qualifying_gas_dttm=pd.Timestamp('2020-03-02 10:00'))])

@@ -2,20 +2,20 @@
 # pool_variance_ci.R: fast_sd_ci) next to lme4's full Laplace profile (confint(method = "profile"), profile_sd_ci) on one imputed fit per model, the fit whose
 # attending SD is closest to the median of the m fits. NOT part of the pipeline: run it by hand in the regression notebook's session, after the models are fit:
 #
-#   source("interval_benchmark.R")
+#   source("R/interval_benchmark.R")
 #   run_interval_benchmark(list("Prone, Time 0 only" = prone_time0_model, "Prone" = prone_model))      # about 75 minutes on the 11/12 data
 #   run_interval_benchmark(list("Hyperglycemia" = hyper_model), timeout_min = 420)                              # about 5 hours (overnight, optional)
 #
 # lme4's profile cannot be capped from inside R (setTimeLimit is caught by lme4's own loop), so each slow profile runs in a separate Rscript process that
 # system2() kills after timeout_min minutes (a timed-out row says so). Output: output_to_box/interval_benchmark.csv, aggregate only (SDs, bounds, sizes, seconds).
 # No Wald column (Casey 11/17).
-source("pool_variance_ci.R")
+source("R/pool_variance_ci.R")
 
 .slow_profile_in_child <- function(fit, level, timeout_min, child_pre = character()) {   # child_pre: extra first lines (the test makes the child slow)
   fit_file <- tempfile(fileext = ".rds"); out_file <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R")
   saveRDS(fit, fit_file)
   writeLines(c(child_pre, "suppressPackageStartupMessages(library(lme4))",
-               sprintf('source("%s")', normalizePath("pool_variance_ci.R", winslash = "/")),
+               sprintf('source("%s")', normalizePath("R/pool_variance_ci.R", winslash = "/")),
                sprintf('fit <- readRDS("%s")', normalizePath(fit_file, winslash = "/")),
                sprintf('saveRDS(profile_sd_ci(fit, level = %s), "%s")', format(level), gsub("\\\\", "/", out_file))), script)
   t0 <- proc.time()[["elapsed"]]

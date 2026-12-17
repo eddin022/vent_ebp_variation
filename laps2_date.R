@@ -4,7 +4,7 @@
 # Inputs: "data": Dataframe of interest - laps2 score column will be added to this dataframe. CLIF tables required to calculate LAPS2 (see "args(laps2)")
 # Output: "data": Input dataframe of interest with an additional "laps2" column
 
-# Run setup.R once to install dependencies if any library() call below fails
+# Packages come from the conda env built from r_requirements.yaml (conda env create -f r_requirements.yaml)
 library(tidyverse)
 library(lubridate)
 library(collapse)
