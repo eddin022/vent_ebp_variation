@@ -513,6 +513,22 @@ check(!file.exists(.nf) && inherits(.parts$main, "ggplot") && inherits(.parts$ye
 .four <- patchwork::wrap_elements(full = .parts$main + .parts$years) / (.parts$main | .parts$main | .parts$years) + patchwork::plot_annotation(tag_levels = "A")
 .ff <- fpe$save_figure(.four, file.path(tempdir(), "sf_test", "four"), width = 10, height = 8)
 check(all(file.exists(.ff)), "the forest pair wrapped as one panel composes with three more panels (Figure S layout) and saves")
+# Casey 12/17 (261217 review): notes wrap to the figure's width, one line per note, instead of at a fixed 140-150 characters
+.n1 <- "Right: MOR = median odds ratio, the typical factor by which the odds of adherence differ between two randomly chosen attendings (1 = no variation); ICC = share of outcome variance between attendings."
+.n2 <- "95% profile-likelihood intervals pooled over the imputations."
+check(identical(fpe$wrap_note(c(.n1, .n2), 15.5, 8.5), paste(.n1, .n2, sep = "\n")), "wrap_note: a 15.5-inch figure keeps each note on one line")
+check(length(strsplit(fpe$wrap_note(.n1, 6, 8.8), "\n")[[1]]) >= 2 && is.null(fpe$wrap_note(character(0), 8)), "wrap_note: a long note wraps on a narrow figure; no notes, no caption")
+check(!is.null(.parts$caption_notes) && grepl("wrap_note(parts$caption_notes, 15, 9)", src_all, fixed = TRUE) && !grepl("strwrap(paste(cap, collapse", src_all, fixed = TRUE) &&
+      !grepl("), 150)", src_all, fixed = TRUE), "the forest, Figure 1, Figure 2 and supplement notes go through wrap_note (no fixed-width wrap left)")
+# Casey 12/17: panel C (attending AORs) has no per-attending vertical gridlines, and its axis spans 0.5-2 at least, so an SD-0 model does not print '1' at every tick
+.ae <- new.env(); quiet(eval(parse(text = cell_with("random_effect_aor <- function(")), envir = .ae))
+.flat <- data.frame(prov = paste0("p", 1:20), AOR = 1, lo = 1 - 1e-7, hi = 1 + 1e-7)
+.pc <- .ae$random_effect_aor(.flat, "prov", "AOR", "lo", "hi", plot_title = NULL, x_axis_name = "Attending", figure_name = NULL)
+.yr <- ggplot_build(.pc)$layout$panel_params[[1]]$y.range
+check(.yr[1] <= 0.5 && .yr[2] >= 2 && inherits(.pc$theme$panel.grid.major.x, "element_blank"), "AOR plot: axis covers 0.5-2 when every AOR is 1; no vertical gridlines")
+.cx <- cell_with(".show <- function(v")
+check(grepl("count = FALSE)", strsplit(.cx, "REFERENCE_RUN <-", fixed = TRUE)[[1]][2], fixed = TRUE) && grepl("count && x > 0 && x < 10", .cx, fixed = TRUE),
+      "cross-checks: the MORs of check 8 are not counts and are never shown as <10")
 .fig2 <- cell_with("create_summary_figure <- function")
 check(grepl('tab_cols <- c("MOR (95% CI)", "ICC (95% CI)", "Adherence", "Rows")', .fig2, fixed = TRUE) && grepl("adherence = s$baseline_prob, nnt = s$nnt", .fig2, fixed = TRUE),
       "Figure 2: no NNT column in the table panel, the NNT still in the values (Table S1)")
