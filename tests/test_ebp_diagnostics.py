@@ -22,7 +22,7 @@ def test_hyperglycemia_first_controlled_is_a_subset_of_the_hyperglycemia_model()
     defs, _ = ebpd.ebp_definitions(_df())
     main, fc = defs['hyperglycemia']['gate'], defs['hyperglycemia_first_controlled']['gate']
     assert main.tolist() == [True, True, False, False, True]
-    assert fc.tolist() == [True, True, False, False, False]          # Nick 11/24: the 4 h rule applies (103,353 vs 100,995 in 261119)
+    assert fc.tolist() == [True, True, False, False, False]          # Nick 11/24: the 4 h rule applies
     assert not (fc & ~main).any()
 
 

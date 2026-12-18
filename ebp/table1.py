@@ -1,6 +1,6 @@
 """JAMA-style Table 1 helpers (stratified by in-hospital mortality, or one Overall column with strat=None; HTML output).
 
-Moved here from the retired event-triggered prone wrangler (archive/) so every cohort table uses the same formatting
+Moved here from the retired event-triggered prone wrangler so every cohort table uses the same formatting
 and tests: continuous variables are median (IQR) with the Wilcoxon rank-sum test; categorical variables are No. (%)
 with the chi-square test (Fisher exact for 2x2 tables with an expected count < 5; Monte Carlo permutation chi-square
 for larger tables with sparse cells); P values follow JAMA style. Rows treat each unit (day or hospitalization) as

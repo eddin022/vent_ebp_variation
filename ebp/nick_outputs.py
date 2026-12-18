@@ -237,7 +237,7 @@ FILES = [
     ('base_rule_attending_before_after.csv', 'wrangler, "Q16" cell',
      'Q16 (keep the base rule of >= 25 first-shift encounters?). Which attendings move IN or OUT now that the first-encounter count is taken at the shift\'s first IMV hour instead of day one.',
      'One row per attending with at least one first encounter under EITHER rule (REAL prov_npi_shifted IDs, exact counts), so it lists more attendings than the pool in task20_provider_dropoff.txt, '
-     'which counts the new rule only (261119: 1,972 vs 1,923; the 49 had a first encounter only under the old day-one rule). status = kept under both / moves OUT / moves IN / cut under both.'),
+     'which counts the new rule only (the extra attendings had a first encounter only under the old day-one rule). status = kept under both / moves OUT / moves IN / cut under both.'),
     ('prone_flowchart_counts.csv', 'wrangler, prone cell',
      'Q22 (procedural exclusion dropped: hosp_procedural_flag_among_entry), Q26 (Time 0 rows dropped for an invalid credited attending), the Time 0 gate and shift row counts, hourly FiO2/PEEP completeness, covariate missingness.',
      'step / n / meaning, in pipeline order from the hourly table down to the model rows.'),

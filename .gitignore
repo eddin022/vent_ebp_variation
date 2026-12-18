@@ -27,6 +27,9 @@ output_no_share/
 output_to_box/
 intermediate_outputs/
 
+# Earlier notebooks and one-off tools, not used by the pipeline: local only
+archive/
+
 # Working notes (to-do lists, questions for Nick, task log, methods draft, plans, meetings): local only
 no_push/
 meetings/
@@ -38,7 +41,6 @@ pooled_results.ipynb
 # Mappings (reference data, no patient data)
 !reference_data/DXCCSR_map.csv
 !reference_data/DXCCSR_naming_convention.csv
-!archive/nucc_taxonomy_250.csv
 
 # Python
 .venv/

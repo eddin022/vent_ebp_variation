@@ -9,7 +9,7 @@ Measures attending-level variation in adherence to ventilator evidence-based pra
 | 1 | `vent_ebp_wrangler.ipynb` (Python/DuckDB) | `intermediate_outputs/LPV_final_data.parquet` (one row per hospitalization-shift, `date` = the local date on which the 7 AM shift starts), `ards_classifier_cohort.csv`, `laps2_data.parquet`, Table 1 HTML and the aggregate diagnostics in `output_to_box/` |
 | 2 | `vent_ebp_regressions.ipynb` (R) | shift-level models (7 AM to 7 AM): Prone: Initial (Time 0 rows, the primary), Prone: Subsequent (shift rows) and Prone: All (both), SBT, SUP as the daily model after hour 48 in two eras, 2011-2021 and 2022-2025 (the one-row-per-patient model at hour 48, by era and all years, in the supplement), hypoglycemia and hyperglycemia avoidance, with sensitivity analyses (`run_sensitivity_analyses` gates them), the paper's figures and tables (numbered, in `output_to_box/manuscript_output/main/` and `supplement/` with `MANIFEST.txt`) and `comprehensive_model_summary.html` in `output_to_box/` |
 
-Run each notebook top to bottom, or run both with `python run_pipeline.py` (`--steps wrangler|regressions` for one, `--run-tests` for the unit tests first (or `python tests/run_all.py` for all of them), `--check` for a preflight of config, Rscript, the `ir` kernel and inputs; ). The runner executes the notebooks in the repository root, leaves them unmodified, and saves the executed copies, outputs included and so local-only, to `intermediate_outputs/executed_notebooks/`; a failing cell stops the run with the error and the copy up to that cell. Step 1 calls external R scripts (`laps2_wrangler.R`, `ards_classifier.R`, via `run_laps2.bat` / `run_ards.bat` on Windows). The prone logic is in `ebp/prone_day.py` (gas level, Time 0 gate), `ebp/prone_shift.py` (Time 0 and shift rows) and `ebp/prone_audit.py` (attrition); the SBT and SUP rules are in `ebp/shift_models.py`, the shift helpers in `ebp/shift_logic.py` and the JAMA-style Table 1 formatting in `ebp/table1.py`; the wrangler imports them as `from ebp import ...`. The regression notebook sources `R/pool_variance_ci.R` and `R/ebp_model_diagnostics.R`. The earlier event-triggered prone notebooks are in `archive/`.
+Run each notebook top to bottom, or run both with `python run_pipeline.py` (`--steps wrangler|regressions` for one, `--run-tests` for the unit tests first (or `python tests/run_all.py` for all of them), `--check` for a preflight of config, Rscript, the `ir` kernel and inputs; ). The runner executes the notebooks in the repository root, leaves them unmodified, and saves the executed copies, outputs included and so local-only, to `intermediate_outputs/executed_notebooks/`; a failing cell stops the run with the error and the copy up to that cell. Step 1 calls external R scripts (`laps2_wrangler.R`, `ards_classifier.R`, via `run_laps2.bat` / `run_ards.bat` on Windows). The prone logic is in `ebp/prone_day.py` (gas level, Time 0 gate), `ebp/prone_shift.py` (Time 0 and shift rows) and `ebp/prone_audit.py` (attrition); the SBT and SUP rules are in `ebp/shift_models.py`, the shift helpers in `ebp/shift_logic.py` and the JAMA-style Table 1 formatting in `ebp/table1.py`; the wrangler imports them as `from ebp import ...`. The regression notebook sources `R/pool_variance_ci.R` and `R/ebp_model_diagnostics.R`.
 
 Tests (no patient data needed): `python tests/run_all.py` runs every Python and R test (prone gate, episodes and shift rows, the SBT and SUP rules, the shift table and glucose SQL executed from the notebook, covariates before the anchor, the waterfall forward-fill, invariants on random cohorts, docs consistency, the decision-coverage check). `Rscript R/compare_lme4_fits.R <rds>` (from the repository root) refits a saved dataset to compare lme4 versions.
 
@@ -27,7 +27,6 @@ End-to-end dry runs on a synthetic mini CLIF dataset (attendings with known tend
 | `docs/` | methods documents (prone design, methods summary) |
 | `reference_data/` | DXCCSR diagnosis maps (no patient data) |
 | `tests/` | unit tests (`tests/run_all.py`) and the synthetic end-to-end dry runs (`tests/e2e/`) |
-| `archive/` | earlier notebooks and one-off tools, not used by the pipeline |
 | `config_template.json`, `pyproject.toml`, `uv.lock`, `r_requirements.yaml` | setup |
 
 ## Setup
@@ -47,3 +46,7 @@ Troubleshooting files with no patient-level data (counts, rates, quantiles; coun
 - `docs/proning_methods.md`: design of the prone analysis (Time 0 + shifts); `docs/prone_method_summary.md`: the JAMA-style methods summary (keep in sync with the code).
 - Working notes (task log, open questions, the methods draft, plans, meeting notes) are kept locally in the gitignored `no_push/` folder.
 - `CLAUDE.md`: full project and CLIF reference (local only).
+
+## License
+
+Apache License 2.0 (see `LICENSE`), the same license as CLIF. The DXCCSR maps in `reference_data/` are from AHRQ's Healthcare Cost and Utilization Project (HCUP).

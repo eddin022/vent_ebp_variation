@@ -1,5 +1,5 @@
 # Refit the saved hypoglycemia-avoidance dataset and print what depends on the lme4 version / optimizer, so a change in the
-# attending variance (MOR 1.077 on 10/13 vs about 1.02 after) can be traced to the package or to the data.
+# attending variance between runs can be traced to the package or to the data.
 #
 # Run once in each R environment you want to compare (e.g. the old and the new lme4 / Matrix), then diff the printed blocks:
 #   Rscript compare_lme4_fits.R intermediate_outputs/hypo_data_for_refit.rds
